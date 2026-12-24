@@ -1,0 +1,23 @@
+Decision Layer
+
+Confirm your email address
+
+Welcome to Decision Layer. Confirm that this is your email address to finish creating your account.
+
+Confirm email address:
+{{ .ConfirmationURL }}
+
+This link works once and expires in 24 hours. If the button does not work, copy this link into your browser:
+{{ .ConfirmationURL }}
+
+Did not sign up? You can ignore this email. No account will be activated.
+
+We will never ask for your password or sign-in code by email.
+
+You received this because someone used this email address to sign up.
+
+Help: {{ .SiteURL }}/help
+Contact: itechgroupsnig@gmail.com
+Privacy: {{ .SiteURL }}/privacy
+
+Decision Layer · ITECH GROUPS NIGERIA, Opposite Poly Hospital, GRA, Lokoja, Kogi State, Nigeria.
