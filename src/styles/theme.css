@@ -1,0 +1,265 @@
+/**
+ * Decision Layer — design tokens.
+ *
+ * ONE source of truth for colour, type, spacing and corner radius.
+ * Light, dark and high-contrast themes all read the same tokens, so a
+ * component written once works in all three.
+ *
+ * Contrast targets (WCAG 2.2 AA): body text >= 4.5:1, large text and
+ * interface lines >= 3:1. Values below were chosen against those targets.
+ */
+
+:root {
+  /* ---- corner radius (one scale, reused everywhere) ---- */
+  --radius: 0.625rem;
+
+  /* ---- type scale ---- */
+  --text-xs: 0.75rem; /* 12px — captions, metadata */
+  --text-sm: 0.875rem; /* 14px — secondary body */
+  --text-base: 1rem; /* 16px — body */
+  --text-lg: 1.125rem; /* 18px — lead */
+  --text-xl: 1.375rem; /* 22px — card title */
+  --text-2xl: 1.75rem; /* 28px — section title */
+  --text-3xl: 2.25rem; /* 36px — page title */
+  --text-display: 3rem; /* 48px — welcome promise */
+  --leading-tight: 1.15;
+  --leading-snug: 1.35;
+  --leading-normal: 1.6;
+
+  /* ---- spacing scale (4px base) ---- */
+  --space-1: 0.25rem;
+  --space-2: 0.5rem;
+  --space-3: 0.75rem;
+  --space-4: 1rem;
+  --space-6: 1.5rem;
+  --space-8: 2rem;
+  --space-10: 2.5rem;
+  --space-12: 3rem;
+  --space-16: 4rem;
+
+  /* ---- touch target ---- */
+  --tap-target: 2.75rem; /* 44px */
+
+  /* ---- one accent colour, a neutral palette ---- */
+  --background: #ffffff;
+  --foreground: #0f172a; /* 16.1:1 on background */
+  --card: #ffffff;
+  --card-foreground: #0f172a;
+  --popover: #ffffff;
+  --popover-foreground: #0f172a;
+
+  --primary: #0f766e; /* 4.9:1 on white, white on it 4.9:1 */
+  --primary-foreground: #ffffff;
+
+  --secondary: #f1f5f9;
+  --secondary-foreground: #1e293b;
+
+  --muted: #f1f5f9;
+  --muted-foreground: #475569; /* 7.5:1 on background, 6.6:1 on muted */
+
+  --accent: #f0fdfa;
+  --accent-foreground: #115e59; /* 7.0:1 on accent */
+
+  --destructive: #b91c1c; /* 6.5:1 on background */
+  --destructive-foreground: #ffffff;
+
+  --success: #15803d; /* 5.0:1 on background */
+  --success-foreground: #ffffff;
+  --warning: #b45309; /* 4.9:1 on background */
+  --warning-foreground: #ffffff;
+  /* Amber text that stays legible on a pale amber fill (5.9:1). */
+  --warning-text: #92400e;
+
+  --border: #e2e8f0;
+  --input: #cbd5e1;
+  --ring: #0d9488;
+
+  /* Chart series. Each series also carries a pattern or direct label in the
+     UI, so meaning is never carried by colour alone. */
+  --chart-1: #0f766e;
+  --chart-2: #475569;
+  --chart-3: #b45309;
+  --chart-4: #7c3aed;
+  --chart-5: #be123c;
+
+  --sidebar: #f8fafc;
+  --sidebar-foreground: #1e293b;
+  --sidebar-primary: #0f766e;
+  --sidebar-primary-foreground: #ffffff;
+  --sidebar-accent: #f0fdfa;
+  --sidebar-accent-foreground: #115e59;
+  --sidebar-border: #e2e8f0;
+  --sidebar-ring: #0d9488;
+
+  --focus-width: 3px;
+}
+
+.dark {
+  --background: #0b1220;
+  --foreground: #e8edf5; /* 14.2:1 on background */
+  --card: #111a2b;
+  --card-foreground: #e8edf5;
+  --popover: #111a2b;
+  --popover-foreground: #e8edf5;
+
+  --primary: #2dd4bf;
+  --primary-foreground: #06231f; /* 9.4:1 */
+
+  --secondary: #1b2536;
+  --secondary-foreground: #e8edf5;
+
+  --muted: #1b2536;
+  --muted-foreground: #a9b7cc; /* 7.6:1 on card */
+
+  --accent: #10333a;
+  --accent-foreground: #99f6e4; /* 9.1:1 on accent */
+
+  --destructive: #f87171; /* 6.1:1 on background */
+  --destructive-foreground: #2b0b0b;
+
+  --success: #4ade80;
+  --success-foreground: #052e16;
+  --warning: #fbbf24;
+  --warning-foreground: #2b1a02;
+  --warning-text: #fcd34d;
+
+  --border: #263449;
+  --input: #33415a;
+  --ring: #5eead4;
+
+  --chart-1: #2dd4bf;
+  --chart-2: #a9b7cc;
+  --chart-3: #fbbf24;
+  --chart-4: #c4b5fd;
+  --chart-5: #fda4af;
+
+  --sidebar: #0e1726;
+  --sidebar-foreground: #dbe4f0;
+  --sidebar-primary: #2dd4bf;
+  --sidebar-primary-foreground: #06231f;
+  --sidebar-accent: #10333a;
+  --sidebar-accent-foreground: #99f6e4;
+  --sidebar-border: #263449;
+  --sidebar-ring: #5eead4;
+}
+
+/**
+ * High contrast. Pure black and white, no soft greys, thick focus outlines.
+ * Same tokens, so every component keeps working.
+ */
+.high-contrast {
+  --background: #000000;
+  --foreground: #ffffff;
+  --card: #000000;
+  --card-foreground: #ffffff;
+  --popover: #000000;
+  --popover-foreground: #ffffff;
+
+  --primary: #ffe600; /* 19.6:1 with black text */
+  --primary-foreground: #000000;
+
+  --secondary: #000000;
+  --secondary-foreground: #ffffff;
+
+  --muted: #000000;
+  --muted-foreground: #ffffff;
+
+  --accent: #ffffff;
+  --accent-foreground: #000000;
+
+  --destructive: #ff8080;
+  --destructive-foreground: #000000;
+
+  --success: #6bff9e;
+  --success-foreground: #000000;
+  --warning: #ffe600;
+  --warning-foreground: #000000;
+  --warning-text: #ffe600;
+
+  --border: #ffffff;
+  --input: #ffffff;
+  --ring: #ffe600;
+
+  --chart-1: #ffe600;
+  --chart-2: #ffffff;
+  --chart-3: #6bff9e;
+  --chart-4: #9ecbff;
+  --chart-5: #ff8080;
+
+  --sidebar: #000000;
+  --sidebar-foreground: #ffffff;
+  --sidebar-primary: #ffe600;
+  --sidebar-primary-foreground: #000000;
+  --sidebar-accent: #ffffff;
+  --sidebar-accent-foreground: #000000;
+  --sidebar-border: #ffffff;
+  --sidebar-ring: #ffe600;
+
+  --focus-width: 4px;
+}
+
+/* High contrast needs visible borders on surfaces that rely on fill alone. */
+.high-contrast .bg-card,
+.high-contrast .bg-popover,
+.high-contrast .bg-sidebar,
+.high-contrast .border {
+  border-width: 2px;
+}
+.high-contrast :focus-visible {
+  outline-width: 4px !important;
+}
+
+@theme inline {
+  --font-display: 'Manrope', 'Inter', system-ui, sans-serif;
+  --font-sans: 'Inter', system-ui, -apple-system, sans-serif;
+
+  --text-xs: var(--text-xs);
+  --text-sm: var(--text-sm);
+  --text-base: var(--text-base);
+  --text-lg: var(--text-lg);
+  --text-xl: var(--text-xl);
+  --text-2xl: var(--text-2xl);
+  --text-3xl: var(--text-3xl);
+
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-success: var(--success);
+  --color-success-foreground: var(--success-foreground);
+  --color-warning: var(--warning);
+  --color-warning-foreground: var(--warning-foreground);
+  --color-warning-text: var(--warning-text);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-chart-1: var(--chart-1);
+  --color-chart-2: var(--chart-2);
+  --color-chart-3: var(--chart-3);
+  --color-chart-4: var(--chart-4);
+  --color-chart-5: var(--chart-5);
+  --color-sidebar: var(--sidebar);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar-primary: var(--sidebar-primary);
+  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-ring: var(--sidebar-ring);
+}
