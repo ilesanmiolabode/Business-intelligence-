@@ -1,0 +1,23 @@
+Decision Layer
+
+Confirm your new email address
+
+We received a request to change the email address on your Decision Layer account to {{ .Email }}. Confirm below to finish.
+
+Confirm new email address:
+{{ .ConfirmationURL }}
+
+This link works once and expires in 24 hours. If the button does not work, copy this link into your browser:
+{{ .ConfirmationURL }}
+
+Did not request this? You can ignore this email. Your email address will stay the same.
+
+We will never ask for your password or sign-in code by email.
+
+You received this because someone asked to change the email address on this account.
+
+Help: {{ .SiteURL }}/help
+Contact: itechgroupsnig@gmail.com
+Privacy: {{ .SiteURL }}/privacy
+
+Decision Layer · ITECH GROUPS NIGERIA, Opposite Poly Hospital, GRA, Lokoja, Kogi State, Nigeria.
