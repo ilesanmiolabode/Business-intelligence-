@@ -1,0 +1,29 @@
+Decision Layer
+
+New sign-in to your account
+
+A new device signed in to your Decision Layer account. Here are the details.
+
+Device: {{ .DeviceName }}
+
+Time: {{ .Time }}
+
+Place (approximate): {{ .Location }}
+
+This wasn’t me:
+{{ .SecureAccountURL }}
+
+If this was not you, use the button above to secure your account. If the button does not work, copy this link into your browser:
+{{ .SecureAccountURL }}
+
+Was this you? You can ignore this email. No action is needed.
+
+We will never ask for your password or sign-in code by email.
+
+You received this because a new device signed in to your Decision Layer account.
+
+Help: {{ .SiteURL }}/help
+Contact: itechgroupsnig@gmail.com
+Privacy: {{ .SiteURL }}/privacy
+
+Decision Layer · ITECH GROUPS NIGERIA, Opposite Poly Hospital, GRA, Lokoja, Kogi State, Nigeria.
