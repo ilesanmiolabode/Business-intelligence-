@@ -1,0 +1,25 @@
+Decision Layer
+
+You're invited to join {{ if .Data.company_name }}{{ .Data.company_name }}{{ else }}your company{{ end }}
+
+{{ if .Data.inviter_name }}{{ .Data.inviter_name }}{{ else }}Someone{{ end }} invited you to join their company on Decision Layer.
+
+Decision Layer helps a company find money it may be losing, agree what to do, and prove what comes back.
+
+Accept invitation:
+{{ .ConfirmationURL }}
+
+This link works once and expires in 7 days. If the button does not work, copy this link into your browser:
+{{ .ConfirmationURL }}
+
+Did not expect this? You can ignore this email. No account will be created.
+
+We will never ask for your password or sign-in code by email.
+
+You received this because someone invited this email address to join their company.
+
+Help: {{ .SiteURL }}/help
+Contact: itechgroupsnig@gmail.com
+Privacy: {{ .SiteURL }}/privacy
+
+Decision Layer · ITECH GROUPS NIGERIA, Opposite Poly Hospital, GRA, Lokoja, Kogi State, Nigeria.
