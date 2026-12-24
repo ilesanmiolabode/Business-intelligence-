@@ -1,2 +1,0 @@
-# Business-intelligence-
-Business intelligence 
