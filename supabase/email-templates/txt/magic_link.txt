@@ -1,0 +1,23 @@
+Decision Layer
+
+Sign in to Decision Layer
+
+Use the link below to sign in as {{ .Email }}. You do not need a password.
+
+Sign in:
+{{ .ConfirmationURL }}
+
+This link works once and expires in 1 hour. If the button does not work, copy this link into your browser:
+{{ .ConfirmationURL }}
+
+Did not request this? You can ignore this email. No one can sign in without this link.
+
+We will never ask for your password or sign-in code by email.
+
+You received this because someone asked to sign in with this email address.
+
+Help: {{ .SiteURL }}/help
+Contact: itechgroupsnig@gmail.com
+Privacy: {{ .SiteURL }}/privacy
+
+Decision Layer · ITECH GROUPS NIGERIA, Opposite Poly Hospital, GRA, Lokoja, Kogi State, Nigeria.
