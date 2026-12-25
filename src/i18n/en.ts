@@ -433,6 +433,7 @@ export const en = {
   'ledger.verify': 'Check the record',
   'ledger.verify.ok': 'All {count} entries match, in order.',
   'ledger.verify.broken': 'Entry {n} does not match. The record may have been changed.',
+  'ledger.checkFailed': 'The record could not be checked just now. Try again.',
   'ledger.appendOnly': 'Append only. No edits, no deletes.',
 
   // ---------------------------------------------------------------- team

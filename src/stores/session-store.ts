@@ -40,8 +40,13 @@ import {
 import {
   createCase as createRemoteCaseRow,
   listMyCases,
+  loadCaseLedger,
   loadCaseWorkspace,
   loadCompanyPeople,
+  recordLedgerEntry as recordRemoteLedgerEntry,
+  verifyCaseLedger,
+  type LedgerPayload,
+  type LedgerVerdict,
 } from '@/lib/data'
 
 /**
@@ -125,6 +130,15 @@ interface SessionState {
    * replaced, so moving between cases never mixes their data.
    */
   loadRemoteCaseWorkspace: (caseId: string) => Promise<void>
+  /** Loads one real case's Decision Ledger, oldest first. */
+  loadRemoteCaseLedger: (caseId: string) => Promise<void>
+  /**
+   * Asks the database to check a real case's chain. The browser cannot
+   * reproduce the hashes the database writes, so the database answers.
+   */
+  verifyRemoteLedger: (caseId: string) => Promise<LedgerVerdict | null>
+  /** Records a decision in a real case's ledger. */
+  recordRemoteLedger: (caseId: string, entry: LedgerPayload) => Promise<ActionResult>
   /** Opens a new case in Supabase, then reloads the list. */
   createRemoteCase: (input: { name: string; summary: string; sector: BusinessCase['sector']; currency: string }) => Promise<ActionResult>
   enterSampleMode: (personId?: string) => void
@@ -430,6 +444,26 @@ export const useSessionStore = create<SessionState>()(
       loadRemotePeople: async () => {
         const people = await loadCompanyPeople()
         registerRemotePeople(people)
+      },
+
+      loadRemoteCaseLedger: async (caseId) => {
+        if (!get().realPerson) return
+        const entries = await loadCaseLedger(caseId)
+        set({
+          ledger: [...get().ledger.filter((entry) => entry.caseId !== caseId), ...entries],
+        })
+      },
+
+      verifyRemoteLedger: async (caseId) => {
+        if (!get().realPerson) return null
+        return verifyCaseLedger(caseId)
+      },
+
+      recordRemoteLedger: async (caseId, entry) => {
+        if (!get().realPerson) return { ok: false, error: 'You must be signed in.' }
+        const result = await recordRemoteLedgerEntry(caseId, entry)
+        if (result.ok) await get().loadRemoteCaseLedger(caseId)
+        return result
       },
 
       loadRemoteCaseWorkspace: async (caseId) => {

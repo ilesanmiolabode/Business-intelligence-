@@ -13,6 +13,7 @@ import type {
   Finding,
   FindingEvidence,
   FindingKind,
+  LedgerEntry,
   Money,
   Person,
   ProposedAction,
@@ -619,6 +620,128 @@ export async function loadCaseWorkspace(caseId: string): Promise<CaseWorkspace |
 function personNameOf(personId: string): string {
   const person = personById(personId)
   return person?.name ?? 'A colleague'
+}
+
+// ---------------------------------------------------------------- slice 4
+//
+// The Decision Ledger. The chain is written by database triggers and checked
+// by the database, never by the browser: each entry's hash covers the hash of
+// the entry before it plus the entry's own payload as Postgres renders it, and
+// the browser cannot reproduce that rendering. A browser-side check of a real
+// ledger would report a broken chain that is not broken.
+
+/**
+ * What a decision records. This is the contract for the `payload` column, and
+ * `action` carries `decision` as well so the entry is readable on its own.
+ */
+export interface LedgerPayload {
+  decision: string
+  evidence: string
+  amounts: { identified: number; approved: number; received: number }
+  outcome: string
+}
+
+interface LedgerRow {
+  id: string
+  sequence: number
+  action: string
+  actor_id: string | null
+  payload: Record<string, unknown> | null
+  prev_hash: string
+  hash: string
+  created_at: string
+}
+
+/** Reads a number out of a jsonb payload without trusting its shape. */
+function numberFrom(value: unknown): number {
+  const n = Number(value)
+  return Number.isFinite(n) ? n : 0
+}
+
+function stringFrom(value: unknown, fallback = ''): string {
+  return typeof value === 'string' ? value : fallback
+}
+
+/**
+ * A case's Decision Ledger, oldest first.
+ *
+ * The payload is read defensively: an entry written by an older version, or by
+ * hand, still shows what it does say rather than breaking the whole ledger.
+ */
+export async function loadCaseLedger(caseId: string): Promise<LedgerEntry[]> {
+  if (!supabase) return []
+  const { data, error } = await supabase
+    .from('ledger_entries')
+    .select('id, sequence, action, actor_id, payload, prev_hash, hash, created_at')
+    .eq('case_id', caseId)
+    .order('sequence', { ascending: true })
+  if (error || !data) return []
+
+  return (data as LedgerRow[]).map((row) => {
+    const payload = (row.payload ?? {}) as Record<string, unknown>
+    const rawAmounts = (payload.amounts ?? {}) as Record<string, unknown>
+    return {
+      id: row.id,
+      caseId,
+      sequence: row.sequence,
+      decision: stringFrom(payload.decision, row.action),
+      // The database records who decided by id; the interface resolves the name.
+      decidedBy: row.actor_id ?? '',
+      decidedAt: row.created_at,
+      evidence: stringFrom(payload.evidence),
+      amounts: {
+        identified: numberFrom(rawAmounts.identified),
+        approved: numberFrom(rawAmounts.approved),
+        received: numberFrom(rawAmounts.received),
+      },
+      outcome: stringFrom(payload.outcome),
+      prevHash: row.prev_hash,
+      hash: row.hash,
+    }
+  })
+}
+
+/** The database's verdict on a case's chain. Null when it could not be asked. */
+export interface LedgerVerdict {
+  ok: boolean
+  entries: number
+  brokenAt: number | null
+  message: string
+}
+
+/**
+ * Asks the database to walk the chain and recompute every hash.
+ * The answer is the database's, because the database is what wrote it.
+ */
+export async function verifyCaseLedger(caseId: string): Promise<LedgerVerdict | null> {
+  if (!supabase) return null
+  const { data, error } = await supabase.rpc('ledger_check', { p_case: caseId })
+  if (error || !Array.isArray(data) || data.length === 0) return null
+  const row = data[0] as { ok: boolean; entries: number; broken_at: number | null; message: string }
+  return {
+    ok: Boolean(row.ok),
+    entries: numberFrom(row.entries),
+    brokenAt: row.broken_at ?? null,
+    message: row.message,
+  }
+}
+
+/**
+ * Records a decision. The database assigns the sequence number, the previous
+ * hash and the new hash, so none of them can be set by hand.
+ */
+export async function recordLedgerEntry(
+  caseId: string,
+  entry: LedgerPayload
+): Promise<{ ok: boolean; error?: string }> {
+  if (!supabase) return { ok: false, error: 'No database is connected.' }
+  const { error } = await supabase.rpc('record_ledger_entry', {
+    p_case: caseId,
+    p_action: entry.decision,
+    p_payload: entry,
+  })
+  if (error) return { ok: false, error: 'That decision could not be recorded.' }
+  return { ok: true }
 }
 
 /**

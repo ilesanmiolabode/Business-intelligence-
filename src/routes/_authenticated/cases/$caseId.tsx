@@ -62,6 +62,7 @@ function CaseWorkspace() {
   const setCaseStage = useSessionStore((s) => s.setCaseStage)
   const realPerson = useSessionStore((s) => s.realPerson)
   const loadRemoteCaseWorkspace = useSessionStore((s) => s.loadRemoteCaseWorkspace)
+  const loadRemoteCaseLedger = useSessionStore((s) => s.loadRemoteCaseLedger)
   const [tab, setTab] = useState<string>('overview')
 
   const businessCase = cases.find((c) => c.id === caseId)
@@ -71,10 +72,14 @@ function CaseWorkspace() {
 
   // Pull this case's own findings, actions and files from the database. The
   // tabs render whatever has arrived; an empty case honestly shows "nothing
-  // here yet" rather than a sample.
+  // here yet" rather than a sample. The ledger is loaded separately because it
+  // is checked by the database, not by the browser.
   useEffect(() => {
-    if (remoteMode) void loadRemoteCaseWorkspace(caseId)
-  }, [remoteMode, caseId, loadRemoteCaseWorkspace])
+    if (remoteMode) {
+      void loadRemoteCaseWorkspace(caseId)
+      void loadRemoteCaseLedger(caseId)
+    }
+  }, [remoteMode, caseId, loadRemoteCaseWorkspace, loadRemoteCaseLedger])
 
   if (!businessCase) {
     return (

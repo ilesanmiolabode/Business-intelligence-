@@ -371,13 +371,29 @@ function ActionCard({
 export function LedgerPanel({ businessCase }: { businessCase: BusinessCase }) {
   const { t } = useI18n()
   const ledger = useCaseItems((s) => s.ledger, businessCase.id)
+  const realPerson = useSessionStore((s) => s.realPerson)
+  const sampleMode = useSessionStore((s) => s.sampleMode)
+  const verifyRemoteLedger = useSessionStore((s) => s.verifyRemoteLedger)
   const [check, setCheck] = useState<{ ok: boolean; message: string } | null>(null)
   const [busy, setBusy] = useState(false)
 
+  /** A real ledger was written by the database, so the database checks it. */
+  const remoteMode = Boolean(realPerson) && !sampleMode
+
   const onVerify = async () => {
     setBusy(true)
-    const result = await verifyLedger(ledger)
-    setCheck({ ok: result.ok, message: result.message })
+    // The browser cannot reproduce the hashes the database writes: it hashes
+    // its own canonical JSON, where the database hashes Postgres's rendering
+    // of the payload. Checking a real ledger here would report a break that
+    // is not there, so the database answers instead.
+    const result = remoteMode
+      ? await verifyRemoteLedger(businessCase.id)
+      : await verifyLedger(ledger)
+    setCheck(
+      result
+        ? { ok: result.ok, message: result.message }
+        : { ok: false, message: t('ledger.checkFailed') }
+    )
     setBusy(false)
   }
 
