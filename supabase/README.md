@@ -29,10 +29,57 @@ supabase db push
   arrived.
 - **The Decision Ledger is append only and hash linked.** Each row stores the
   previous row's hash and its own. `verify_ledger(case_id)` returns the first
-  broken sequence, or nothing when the chain is intact. Updates and deletes
-  raise an exception, and the audit trail does the same.
+  broken sequence, or nothing when the chain is intact, and `ledger_check(case_id)`
+  returns the same verdict with a count and a plain sentence for the interface.
+  Both refuse a caller who may not read the case. Updates and deletes raise an
+  exception, and the audit trail does the same.
 - **One trigger function per table.** Nothing is shared between tables with
   different columns.
+
+## Tests
+
+`tests/cross_company_access.sql` checks the promise the whole product rests on:
+one company must never see or change another company's work.
+
+```bash
+psql "$DATABASE_URL" -f supabase/tests/cross_company_access.sql
+```
+
+It runs 23 checks, each as a real signed-in person with row level security
+applied, and prints PASS or FAIL per check plus a summary. It creates its own
+fixtures with fixed ids, cleans up after itself, and is safe to run again.
+
+It covers two layers, because they fail differently:
+
+1. **Row level security** — the policies on every table. An admin of company B
+   must see zero rows in company A's cases, findings, actions, ledger, files and
+   rows.
+2. **The `security definer` functions** — `record_ledger_entry`, `approve_action`
+   and `mark_received` bypass the policies by design, so they check access
+   themselves. A hole here is invisible to the policies and to the browser tests.
+
+The second layer is not theoretical. `can_read_case()` and `can_edit_case()`
+used to ask "is this person an admin?", where `is_admin()` means "an admin of
+that person's own company" — so any company's admin could read and edit every
+other company's cases through those functions. The policies masked it, because
+each one also requires `company_id = current_company_id()`. Migration 0017
+fixed it, and these checks are the guard against it coming back.
+
+The suite also covers separation of duties (a proposer cannot approve their own
+work; an approver cannot confirm the money arrived) and the ledger chain (a
+tampered entry is detected, and only that entry is flagged).
+
+Two things worth knowing if you edit it:
+
+- **A check that cannot fail is worthless.** Do not test a permission with
+  `select case when <permission> then 1/0 else null end` inside a "must be
+  refused" helper. PostgreSQL folds constant expressions at plan time, so `1/0`
+  is evaluated whether or not the `CASE` takes that branch: the check raises
+  either way and passes against the very bug it was written to catch. Use
+  `_expect_false`, which asserts the returned boolean.
+- **Positive controls matter.** The suite asserts that legitimate access still
+  works, not only that illegitimate access is refused. Without those, a suite
+  that refuses everything would pass.
 
 ## Keeping the project awake
 
@@ -54,10 +101,21 @@ written to it: sample data stays in the browser and is always labelled "Sample".
 
 ## What is still to be wired
 
-The database is complete and tested. The browser app still runs on the
-labelled sample data, so no real company records are written yet. The remaining
-work is the store layer: reading and writing cases through Supabase with
-`@supabase/supabase-js` (see `src/lib/supabase.ts`), replacing the sample store
-one screen at a time. Signing in with Supabase Auth, the signup step that
-creates a company and an Admin together, invitations, private file storage with
-expiring links, and the daily backup job all belong to that step.
+Supabase Auth is live, and the browser now reads and writes real company records
+through `src/lib/data.ts`: the case list, one case's workspace (findings,
+actions, receipts, files, rows, cleaning changes, comments), and the Decision
+Ledger. Sample mode is untouched and still labelled "Sample", so the product can
+be walked without an account.
+
+Still to wire:
+
+- Uploading and cleaning files into the database. The tables exist; the browser
+  still cleans in memory.
+- Writing actions, approvals and receipts through the database functions. The
+  functions are tested; the store still writes them locally.
+- Private file storage with expiring links, and the daily backup job.
+- Case activity. There is no case-activity table: `audit_events` records company
+  and invitation events only, so the Activity tab has no real source yet.
+
+The browser never filters by company. Row level security does that, and the
+tests above are what keep it honest.
