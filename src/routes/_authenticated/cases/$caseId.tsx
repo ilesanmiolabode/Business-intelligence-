@@ -154,7 +154,7 @@ function CaseWorkspace() {
 
         <StageControl
           stage={businessCase.stage}
-          onAdvance={(next) => setCaseStage(businessCase.id, next)}
+          onAdvance={(next, reason) => setCaseStage(businessCase.id, next, reason)}
         />
 
         <Tabs value={tab} onValueChange={setTab}>
@@ -215,12 +215,24 @@ function StageControl({
   onAdvance,
 }: {
   stage: string
-  onAdvance: (next: (typeof CASE_STAGES)[number]) => void
+  onAdvance: (next: (typeof CASE_STAGES)[number], reason: string) => Promise<{ ok: boolean; error?: string }>
 }) {
   const { t } = useI18n()
   const index = CASE_STAGES.indexOf(stage as (typeof CASE_STAGES)[number])
   const next = CASE_STAGES[index + 1]
   const [reason, setReason] = useState('')
+  const [error, setError] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+
+  const advance = async () => {
+    if (!next) return
+    setBusy(true)
+    setError(null)
+    const result = await onAdvance(next, reason.trim())
+    if (!result.ok) setError(result.error ?? t('common.error'))
+    else setReason('')
+    setBusy(false)
+  }
 
   return (
     <div className="rounded-md border border-border p-3">
@@ -253,8 +265,8 @@ function StageControl({
         <Button
           variant="outline"
           size="sm"
-          disabled={!next || reason.trim().length === 0}
-          onClick={() => next && onAdvance(next)}
+          disabled={!next || reason.trim().length === 0 || busy}
+          onClick={() => void advance()}
         >
           {t('workspace.stage.advance')}
         </Button>
@@ -263,6 +275,11 @@ function StageControl({
         {t('workspace.stage.current')}: {t(`stage.${stage}`)}
         {next ? ` → ${t(`stage.${next}`)}` : ''}
       </p>
+      {error ? (
+        <p role="alert" className="mt-2 text-sm text-destructive">
+          {error}
+        </p>
+      ) : null}
     </div>
   )
 }

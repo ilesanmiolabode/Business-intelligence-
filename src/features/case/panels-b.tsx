@@ -56,13 +56,13 @@ export function ActionsPanel({ businessCase }: { businessCase: BusinessCase }) {
 
   if (!person) return null
 
-  const onPropose = () => {
+  const onPropose = async () => {
     if (!title.trim()) {
       setFormError(t('actions.empty.body'))
       return
     }
     const value = Number(amount.replace(/[^0-9.]/g, '')) || 0
-    const result = proposeAction({
+    const result = await proposeAction({
       caseId: businessCase.id,
       findingId: findingId || undefined,
       title: title.trim(),
@@ -198,7 +198,7 @@ export function ActionsPanel({ businessCase }: { businessCase: BusinessCase }) {
               </div>
             ) : null}
           </div>
-          <Button onClick={onPropose}>{t('actions.propose')}</Button>
+          <Button onClick={() => void onPropose()}>{t('actions.propose')}</Button>
         </CardContent>
       </Card>
     </div>

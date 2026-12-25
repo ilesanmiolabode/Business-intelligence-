@@ -39,11 +39,15 @@ import {
 } from '@/lib/auth'
 import {
   createCase as createRemoteCaseRow,
+  decideRemoteAction,
   listMyCases,
   loadCaseLedger,
   loadCaseWorkspace,
   loadCompanyPeople,
+  markRemoteReceived,
+  proposeRemoteAction,
   recordLedgerEntry as recordRemoteLedgerEntry,
+  setRemoteCaseStage,
   verifyCaseLedger,
   type LedgerPayload,
   type LedgerVerdict,
@@ -147,7 +151,7 @@ interface SessionState {
 
   // ---- cases
   createCase: (input: NewCaseInput) => BusinessCase
-  setCaseStage: (caseId: string, stage: CaseStage) => void
+  setCaseStage: (caseId: string, stage: CaseStage, reason?: string) => Promise<ActionResult>
   handOffCase: (caseId: string, toPersonId: string, note: string) => ActionResult
   addFile: (caseId: string, file: { fileId: string; name: string; kind: 'csv' | 'excel'; sizeBytes: number; rowCount: number; rows: DataRow[]; changes: CleaningChange[]; health: DataFile['health'] }) => void
   undoCleaningChange: (changeId: string) => void
@@ -157,7 +161,7 @@ interface SessionState {
   setFindingStatus: (findingId: string, status: Finding['status']) => void
 
   // ---- actions and money
-  proposeAction: (input: { caseId: string; findingId?: string; title: string; detail: string; amount: number; currency: string }) => ActionResult
+  proposeAction: (input: { caseId: string; findingId?: string; title: string; detail: string; amount: number; currency: string }) => Promise<ActionResult>
   approveAction: (actionId: string) => Promise<ActionResult>
   rejectAction: (actionId: string, reason: string) => Promise<ActionResult>
   markReceived: (actionId: string, amount: number, evidence: string) => Promise<ActionResult>
@@ -194,6 +198,43 @@ function currentPerson(state: SessionState): Person | undefined {
   const pid = state.sampleMode ? state.viewingAsId : state.currentPersonId
   if (!pid) return undefined
   return SAMPLE_PEOPLE.find((p) => p.id === pid)
+}
+
+/**
+ * True when this person works on real company records rather than the samples.
+ *
+ * Every money action branches on this: the sample path keeps the demo working
+ * without an account, and the real path writes through the database, which is
+ * what actually enforces the rules.
+ */
+function isRemote(state: SessionState): boolean {
+  return Boolean(state.realPerson) && !state.sampleMode
+}
+
+/**
+ * Writes a decision to a real case's ledger and refreshes what the screen shows.
+ *
+ * The ledger entry is written after the change, so the amounts it records are
+ * the amounts as they now stand. The amounts come from the database rather than
+ * being added up in the browser, because the database is the source of truth.
+ */
+async function recordRemoteDecision(
+  get: () => SessionState,
+  caseId: string,
+  decision: string,
+  evidence: string,
+  outcome: string
+): Promise<void> {
+  await get().loadRemoteCases()
+  const fresh = get().cases.find((c) => c.id === caseId)
+  await get().recordRemoteLedger(caseId, {
+    decision,
+    evidence,
+    amounts: fresh?.amounts ?? { identified: 0, approved: 0, received: 0 },
+    outcome,
+  })
+  await get().loadRemoteCaseWorkspace(caseId)
+  await get().loadRemoteCaseLedger(caseId)
 }
 
 function log(
@@ -566,19 +607,36 @@ export const useSessionStore = create<SessionState>()(
         return newCase
       },
 
-      setCaseStage: (caseId, stage) => {
-        const person = currentPerson(get())
+      setCaseStage: async (caseId, stage, reason = '') => {
+        const state = get()
+        const person = currentPerson(state)
+
+        // A real case records the move and its history in the database, so the
+        // stage cannot change without a trace of who did it and why.
+        if (isRemote(state)) {
+          const result = await setRemoteCaseStage(caseId, stage, reason)
+          if (!result.ok) return result
+          await get().loadRemoteCases()
+          return { ok: true }
+        }
+
         set({
-          cases: get().cases.map((c) =>
+          cases: state.cases.map((c) =>
             c.id === caseId
               ? { ...c, stage, lastActivityAt: nowIso(), waitingOnReason: undefined, waitingOnId: undefined }
               : c
           ),
           activity: [
-            log(get(), caseId, `moved the case to ${stage.replace(/_/g, ' ')}`, `By ${person?.name ?? 'someone'}.`),
-            ...get().activity,
+            log(
+              state,
+              caseId,
+              `moved the case to ${stage.replace(/_/g, ' ')}`,
+              reason || `By ${person?.name ?? 'someone'}.`
+            ),
+            ...state.activity,
           ],
         })
+        return { ok: true }
       },
 
       handOffCase: (caseId, toPersonId, note) => {
@@ -714,11 +772,25 @@ export const useSessionStore = create<SessionState>()(
 
       // ---------------------------------------------------------------- actions and money
 
-      proposeAction: ({ caseId, findingId, title, detail, amount, currency }) => {
+      proposeAction: async ({ caseId, findingId, title, detail, amount, currency }) => {
         const state = get()
         const person = currentPerson(state)
         const businessCase = state.cases.find((c) => c.id === caseId)
         if (!person || !businessCase) return { ok: false, error: 'That case could not be found.' }
+
+        // A real case writes through the database, which decides who may propose.
+        if (isRemote(state)) {
+          const result = await proposeRemoteAction({ caseId, findingId, title, detail, amount, currency })
+          if (!result.ok) return result
+          await recordRemoteDecision(
+            get,
+            caseId,
+            `Proposed: ${title}`,
+            findingId ? `Finding ${findingId}` : 'No finding linked.',
+            'Waiting for approval by someone other than the proposer.'
+          )
+          return { ok: true }
+        }
 
         // Who must approve: someone with the approve level who is not the
         // proposer. An executive is preferred, because reviewing money at
@@ -802,6 +874,21 @@ export const useSessionStore = create<SessionState>()(
         if (!person || !action || !businessCase)
           return { ok: false, error: 'That action could not be found.' }
 
+        // The database refuses a proposer approving their own work, so it gets
+        // to answer rather than the browser's copy of the rule.
+        if (isRemote(state)) {
+          const result = await decideRemoteAction(actionId, 'approved', '')
+          if (!result.ok) return result
+          await recordRemoteDecision(
+            get,
+            action.caseId,
+            `Approved: ${action.title}`,
+            action.findingId ? `Finding ${action.findingId}` : 'Proposal record.',
+            'Approved. Money counted only when marked received with evidence.'
+          )
+          return { ok: true }
+        }
+
         try {
           assertCanApprove(action, person, businessCase.members)
         } catch (e) {
@@ -859,6 +946,19 @@ export const useSessionStore = create<SessionState>()(
           return { ok: false, error: 'That action could not be found.' }
         if (!reason.trim()) return { ok: false, error: 'Give a reason. It is kept in the Decision Ledger.' }
 
+        if (isRemote(state)) {
+          const result = await decideRemoteAction(actionId, 'rejected', reason)
+          if (!result.ok) return result
+          await recordRemoteDecision(
+            get,
+            action.caseId,
+            `Rejected: ${action.title}`,
+            reason,
+            'Rejected. Nothing was approved and no money was counted.'
+          )
+          return { ok: true }
+        }
+
         try {
           assertCanApprove(action, person, businessCase.members)
         } catch (e) {
@@ -908,6 +1008,21 @@ export const useSessionStore = create<SessionState>()(
           return { ok: false, error: 'That action could not be found.' }
         if (!evidence.trim())
           return { ok: false, error: 'Add evidence before marking money received.' }
+
+        // The database refuses the approver confirming their own approval, so
+        // it gets to answer rather than the browser's copy of the rule.
+        if (isRemote(state)) {
+          const result = await markRemoteReceived(actionId, amount, evidence)
+          if (!result.ok) return result
+          await recordRemoteDecision(
+            get,
+            action.caseId,
+            `Marked received: ${action.title}`,
+            evidence,
+            `Money received: ${amount.toLocaleString('en-NG')} ${action.amount.currency}.`
+          )
+          return { ok: true }
+        }
 
         try {
           assertCanMarkReceived(action, person, businessCase.members)

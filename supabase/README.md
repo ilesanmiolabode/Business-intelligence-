@@ -81,6 +81,29 @@ Two things worth knowing if you edit it:
   works, not only that illegitimate access is refused. Without those, a suite
   that refuses everything would pass.
 
+## Writing actions and moving a case
+
+Four functions take a case or action id and work out the company themselves, so
+the browser never sends a company id it could get wrong:
+
+| Function | What it writes |
+| --- | --- |
+| `propose_action(case, title, detail, amount, currency, finding)` | an `actions` row, `proposed_by` = the signed-in person |
+| `approve_action(action, decision, reason)` | an `approvals` row and the action's new status |
+| `mark_received(action, amount, evidence)` | a `receipts` row and the action's new status |
+| `set_case_stage(case, stage, reason)` | the case's stage and a `case_stages_history` row |
+
+Each refuses when the caller may not edit the case, and each refuses the
+separation-of-duties case that matters: a proposer cannot approve their own
+work, and an approver cannot confirm the money arrived.
+
+`propose_action` returns the new action's id (migration 0019), not the whole
+row, so a caller cannot read columns it has no business seeing.
+
+`set_case_stage` writes nothing when the case is already in the stage asked for
+(migration 0020). Otherwise the history fills with `approval -> approval` rows
+that look like a mistake to anyone auditing the case.
+
 ## Keeping the project awake
 
 A free Supabase project pauses after a week with no activity. Two things stop
@@ -111,8 +134,6 @@ Still to wire:
 
 - Uploading and cleaning files into the database. The tables exist; the browser
   still cleans in memory.
-- Writing actions, approvals and receipts through the database functions. The
-  functions are tested; the store still writes them locally.
 - Private file storage with expiring links, and the daily backup job.
 - Case activity. There is no case-activity table: `audit_events` records company
   and invitation events only, so the Activity tab has no real source yet.

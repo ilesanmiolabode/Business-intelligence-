@@ -622,6 +622,105 @@ function personNameOf(personId: string): string {
   return person?.name ?? 'A colleague'
 }
 
+// ---------------------------------------------------------------- slice 5
+//
+// Writing actions, approvals and receipts. The database enforces the rules:
+// who may propose, who may approve, and who may confirm the money arrived. The
+// browser shows the same refusals for a fast answer, but the database is the
+// one that decides.
+
+/**
+ * Turns a refusal from the database into a plain sentence.
+ *
+ * The database already writes these in plain words, so they are passed through
+ * when recognised. Anything unrecognised falls back to a neutral message rather
+ * than showing a person a database error.
+ */
+function actionErrorMessage(message: string | undefined): string {
+  const m = (message ?? '').toLowerCase()
+  if (m.includes('cannot approve work you proposed'))
+    return 'You cannot approve work you proposed yourself. Ask someone else.'
+  if (m.includes('cannot confirm receipt'))
+    return 'You approved this money, so someone else must confirm it arrived.'
+  if (m.includes('only be marked received after approval'))
+    return 'Money can only be marked received after it has been approved.'
+  if (m.includes('permission')) return 'You do not have permission to do that on this case.'
+  if (m.includes('not been found')) return 'That could not be found.'
+  if (m.includes('unknown decision')) return 'That decision is not one this case accepts.'
+  if (m.includes('give the action a title')) return 'Give the action a title.'
+  return 'That change could not be saved. Please try again.'
+}
+
+/** Records a proposed action. The proposer is always the signed-in person. */
+export async function proposeRemoteAction(input: {
+  caseId: string
+  findingId?: string
+  title: string
+  detail: string
+  amount: number
+  currency: string
+}): Promise<{ ok: boolean; error?: string }> {
+  if (!supabase) return { ok: false, error: 'No database is connected.' }
+  const { error } = await supabase.rpc('propose_action', {
+    p_case: input.caseId,
+    p_title: input.title,
+    p_detail: input.detail,
+    p_amount: input.amount,
+    p_currency: input.currency,
+    p_finding: input.findingId ?? null,
+  })
+  if (error) return { ok: false, error: actionErrorMessage(error.message) }
+  return { ok: true }
+}
+
+/** Approves or rejects an action. Rejection needs a reason, kept in the ledger. */
+export async function decideRemoteAction(
+  actionId: string,
+  decision: 'approved' | 'rejected',
+  reason: string
+): Promise<{ ok: boolean; error?: string }> {
+  if (!supabase) return { ok: false, error: 'No database is connected.' }
+  const { error } = await supabase.rpc('approve_action', {
+    p_action: actionId,
+    p_decision: decision,
+    p_reason: reason,
+  })
+  if (error) return { ok: false, error: actionErrorMessage(error.message) }
+  return { ok: true }
+}
+
+/** Confirms money arrived, with evidence. The approver may not confirm it. */
+export async function markRemoteReceived(
+  actionId: string,
+  amount: number,
+  evidence: string
+): Promise<{ ok: boolean; error?: string }> {
+  if (!supabase) return { ok: false, error: 'No database is connected.' }
+  const { error } = await supabase.rpc('mark_received', {
+    p_action: actionId,
+    p_amount: amount,
+    p_evidence: evidence,
+  })
+  if (error) return { ok: false, error: actionErrorMessage(error.message) }
+  return { ok: true }
+}
+
+/** Moves a case to a new stage and records who moved it and why. */
+export async function setRemoteCaseStage(
+  caseId: string,
+  stage: CaseStage,
+  reason: string
+): Promise<{ ok: boolean; error?: string }> {
+  if (!supabase) return { ok: false, error: 'No database is connected.' }
+  const { error } = await supabase.rpc('set_case_stage', {
+    p_case: caseId,
+    p_stage: stage,
+    p_reason: reason,
+  })
+  if (error) return { ok: false, error: actionErrorMessage(error.message) }
+  return { ok: true }
+}
+
 // ---------------------------------------------------------------- slice 4
 //
 // The Decision Ledger. The chain is written by database triggers and checked
