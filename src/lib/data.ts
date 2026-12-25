@@ -645,7 +645,9 @@ function actionErrorMessage(message: string | undefined): string {
   if (m.includes('only be marked received after approval'))
     return 'Money can only be marked received after it has been approved.'
   if (m.includes('permission')) return 'You do not have permission to do that on this case.'
-  if (m.includes('not been found')) return 'That could not be found.'
+  // The database says "That action was not found." — matching "not been found"
+  // would never fire, and a person would get the neutral fallback instead.
+  if (m.includes('not found')) return 'That could not be found.'
   if (m.includes('unknown decision')) return 'That decision is not one this case accepts.'
   if (m.includes('give the action a title')) return 'Give the action a title.'
   return 'That change could not be saved. Please try again.'
