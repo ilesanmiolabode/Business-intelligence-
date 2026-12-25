@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { createFileRoute, Link, useNavigate } from '@tanstack/react-router'
 import { ArrowLeft } from 'lucide-react'
 import { useI18n } from '@/i18n'
@@ -60,10 +60,21 @@ function CaseWorkspace() {
   const viewingAsId = useSessionStore((s) => s.viewingAsId)
   const currentPersonId = useSessionStore((s) => s.currentPersonId)
   const setCaseStage = useSessionStore((s) => s.setCaseStage)
+  const realPerson = useSessionStore((s) => s.realPerson)
+  const loadRemoteCaseWorkspace = useSessionStore((s) => s.loadRemoteCaseWorkspace)
   const [tab, setTab] = useState<string>('overview')
 
   const businessCase = cases.find((c) => c.id === caseId)
   const personId = sampleMode ? viewingAsId : currentPersonId
+  /** A real account reads its own case; sample mode keeps the demo data. */
+  const remoteMode = Boolean(realPerson) && !sampleMode
+
+  // Pull this case's own findings, actions and files from the database. The
+  // tabs render whatever has arrived; an empty case honestly shows "nothing
+  // here yet" rather than a sample.
+  useEffect(() => {
+    if (remoteMode) void loadRemoteCaseWorkspace(caseId)
+  }, [remoteMode, caseId, loadRemoteCaseWorkspace])
 
   if (!businessCase) {
     return (

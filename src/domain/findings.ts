@@ -128,7 +128,9 @@ function evidenceFor(row: ParsedRow, fileId: string): FindingEvidence {
   }
 }
 
-const CONFIDENCE_NOTE: Record<Confidence, string> = {
+/** Plain words for how sure a finding is. Shared with the data layer so a
+ * finding read back from the database reads exactly like one found here. */
+export const CONFIDENCE_NOTE: Record<Confidence, string> = {
   high: 'The row states it plainly, with no reading between the lines.',
   medium: 'The row states the facts, but one field needed interpreting.',
   low: 'The row is incomplete, so a person should check the original record.',

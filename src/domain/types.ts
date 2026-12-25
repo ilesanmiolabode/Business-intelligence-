@@ -50,21 +50,27 @@ export const CASE_STAGES: CaseStage[] = [
   'closed',
 ]
 
+/**
+ * These values mirror the database's `action_status` enum exactly. They used to
+ * disagree: the app said `completed` where the database says `closed`, so a
+ * real action could never be read back faithfully. The database is the source
+ * of truth for a status, so the app now matches it.
+ */
 export type ActionStatus =
   | 'proposed'
   | 'approved'
   | 'rejected'
   | 'in_progress'
-  | 'completed'
   | 'received'
+  | 'closed'
 
 export const ACTION_STATUSES: ActionStatus[] = [
   'proposed',
   'approved',
   'rejected',
   'in_progress',
-  'completed',
   'received',
+  'closed',
 ]
 
 export type Sector =

@@ -119,8 +119,31 @@ export const SAMPLE_PEOPLE: Person[] = [
   },
 ]
 
+/**
+ * People from the real database, so a real case's owner, members and activity
+ * actors show a name instead of a blank.
+ *
+ * Sample people and real people are separate identities and never mix: a real
+ * person's id is a database uuid, a sample person's is a demo id, so the two
+ * lists cannot collide. The sample list is consulted first because the demo
+ * path is the default, and the real list is added to only when a company
+ * connects Supabase.
+ */
+const REMOTE_PEOPLE: Person[] = []
+
+/** Adds the signed-in company's people to the name lookup. Replaces the last set. */
+export function registerRemotePeople(people: Person[]): void {
+  REMOTE_PEOPLE.length = 0
+  for (const person of people) REMOTE_PEOPLE.push(person)
+}
+
+/** True when a real company's people have been loaded. */
+export function hasRemotePeople(): boolean {
+  return REMOTE_PEOPLE.length > 0
+}
+
 export function personById(id: string): Person | undefined {
-  return SAMPLE_PEOPLE.find((p) => p.id === id)
+  return SAMPLE_PEOPLE.find((p) => p.id === id) ?? REMOTE_PEOPLE.find((p) => p.id === id)
 }
 
 export function personName(id: string): string {

@@ -1,4 +1,26 @@
-import type { AccessLevel, BusinessCase, CaseMember, CaseStage, Sector } from '@/domain/types'
+import type {
+  AccessLevel,
+  AppRole,
+  BusinessCase,
+  CaseMember,
+  CaseStage,
+  CleaningChange,
+  Comment,
+  Confidence,
+  DataFile,
+  DataHealth,
+  DataRow,
+  Finding,
+  FindingEvidence,
+  FindingKind,
+  Money,
+  Person,
+  ProposedAction,
+  Receipt,
+  Sector,
+} from '@/domain/types'
+import { CONFIDENCE_NOTE, RULE_DESCRIPTIONS } from '@/domain/findings'
+import { personById } from '@/domain/sample-data'
 import { supabase } from './supabase'
 
 /**
@@ -174,4 +196,462 @@ export async function createCase(input: {
     access: 'approve',
   })
   return { ok: true }
+}
+
+// ---------------------------------------------------------------- slice 3
+//
+// One case's workspace: the tables that hang off a single case, read so the
+// workspace tabs show the company's own data rather than the bundled samples.
+// Row level security still scopes every query; nothing here filters by company.
+//
+// Two collections are deliberately left out, because reading them would show
+// something that is not true:
+//
+//   ledger    The database hashes `prev_hash || E'\n' || payload::text`, where
+//             `payload::text` is Postgres's own rendering of the jsonb. The
+//             browser hashes its own canonical JSON, so it cannot reproduce
+//             those hashes. Loading remote entries would make the Verify
+//             button report a broken chain that is not broken — a false alarm
+//             about tampering. Verification belongs in the database.
+//
+//   activity  There is no case-activity table. `audit_events` records company
+//             and invitation events only, so reading it here would present
+//             unrelated company history as case activity.
+
+interface ProfileRow {
+  id: string
+  full_name: string
+  email: string
+}
+
+interface RoleRow {
+  user_id: string
+  role: string
+}
+
+interface FindingRow {
+  id: string
+  title: string
+  rule_id: string
+  explanation: string
+  amount: number
+  currency: string
+  confidence: string
+  status: string
+  created_at: string
+}
+
+interface EvidenceRow {
+  id: string
+  finding_id: string
+  file_id: string | null
+  row_number: number | null
+  note: string
+}
+
+interface ActionRow {
+  id: string
+  case_id: string
+  finding_id: string | null
+  title: string
+  detail: string
+  amount: number
+  currency: string
+  status: string
+  proposed_by: string
+  approved_by: string | null
+  received_by: string | null
+  created_at: string
+}
+
+interface ApprovalRow {
+  action_id: string
+  decision: string
+  reason: string
+  created_at: string
+}
+
+interface ReceiptRow {
+  id: string
+  action_id: string
+  received_by: string
+  amount: number
+  currency: string
+  evidence: string
+  received_at: string
+}
+
+interface FileRow {
+  id: string
+  name: string
+  kind: string
+  size_bytes: number
+  row_count: number
+  health: string
+  uploaded_by: string | null
+  uploaded_at: string
+}
+
+interface RowRow {
+  id: string
+  file_id: string
+  row_number: number
+  values_parsed: Record<string, string> | null
+}
+
+interface ChangeRow {
+  id: string
+  file_id: string
+  kind: string
+  detail: string
+  undone: boolean
+  made_by: string | null
+  created_at: string
+}
+
+interface CommentRow {
+  id: string
+  author_id: string | null
+  body: string
+  created_at: string
+}
+
+const ROLE_TITLES: Record<AppRole, string> = {
+  admin: 'Company Admin',
+  analyst: 'Analyst',
+  executive: 'Executive',
+  department_user: 'Department user',
+}
+
+function initialsOf(name: string): string {
+  return (
+    name
+      .split(/\s+/)
+      .filter(Boolean)
+      .map((part) => part[0])
+      .join('')
+      .slice(0, 2)
+      .toUpperCase() || '?'
+  )
+}
+
+/**
+ * The signed-in person's colleagues, so a real case shows names instead of
+ * blank chips. Roles come from `user_roles`, never from the profile.
+ */
+export async function loadCompanyPeople(): Promise<Person[]> {
+  if (!supabase) return []
+  const [{ data: profiles }, { data: roles }] = await Promise.all([
+    supabase.from('profiles').select('id, full_name, email'),
+    supabase.from('user_roles').select('user_id, role'),
+  ])
+  const roleByUser = new Map<string, AppRole>()
+  for (const r of (roles ?? []) as RoleRow[]) roleByUser.set(r.user_id, r.role as AppRole)
+  return ((profiles ?? []) as ProfileRow[]).map((p) => {
+    const role = roleByUser.get(p.id) ?? 'department_user'
+    return {
+      id: p.id,
+      name: p.full_name,
+      email: p.email,
+      role,
+      initials: initialsOf(p.full_name),
+      title: ROLE_TITLES[role],
+    }
+  })
+}
+
+/**
+ * The database tracks that a person has acted on a finding (`action_proposed`)
+ * or that it is finished (`closed`). The interface has one word for "a person
+ * has looked at this": checked. Both map to it; neither is treated as dismissed,
+ * so both still count as money identified.
+ */
+const FINDING_STATUS: Record<string, Finding['status']> = {
+  open: 'open',
+  dismissed: 'dismissed',
+  action_proposed: 'checked',
+  closed: 'checked',
+}
+
+const FINDING_KINDS_SET = new Set<string>([
+  'unbilled_work',
+  'price_below_contract',
+  'discount_without_approval',
+  'overdue_invoice',
+  'contract_term_not_applied',
+])
+
+/** The rule that produced a finding is stored as its id; the plain name comes
+ * from the shared rule list, so the two never drift apart. */
+function kindOf(ruleId: string): FindingKind {
+  return (FINDING_KINDS_SET.has(ruleId) ? ruleId : 'unbilled_work') as FindingKind
+}
+
+function confidenceOf(value: string): Confidence {
+  return value === 'high' || value === 'low' ? value : 'medium'
+}
+
+function dateOf(timestamp: string): string {
+  return timestamp.slice(0, 10)
+}
+
+export interface CaseWorkspace {
+  findings: Finding[]
+  actions: ProposedAction[]
+  receipts: Receipt[]
+  files: DataFile[]
+  rows: DataRow[]
+  changes: CleaningChange[]
+  comments: Comment[]
+}
+
+/**
+ * Everything the workspace tabs need for one case, read from the real tables.
+ * Returns null when the case is not visible to the signed-in person.
+ */
+export async function loadCaseWorkspace(caseId: string): Promise<CaseWorkspace | null> {
+  if (!supabase) return null
+
+  const { data: caseRow } = await supabase
+    .from('cases')
+    .select('id, currency')
+    .eq('id', caseId)
+    .maybeSingle()
+  if (!caseRow) return null
+  const currency = (caseRow.currency as string) ?? 'NGN'
+
+  const [{ data: findingRows }, { data: actionRows }, { data: fileRows }, { data: changeRows }, { data: commentRows }] =
+    await Promise.all([
+      supabase
+        .from('findings')
+        .select('id, title, rule_id, explanation, amount, currency, confidence, status, created_at')
+        .eq('case_id', caseId)
+        .order('created_at', { ascending: false }),
+      supabase
+        .from('actions')
+        .select(
+          'id, case_id, finding_id, title, detail, amount, currency, status, proposed_by, approved_by, received_by, created_at'
+        )
+        .eq('case_id', caseId)
+        .order('created_at', { ascending: false }),
+      supabase
+        .from('data_files')
+        .select('id, name, kind, size_bytes, row_count, health, uploaded_by, uploaded_at')
+        .eq('case_id', caseId)
+        .order('uploaded_at', { ascending: false }),
+      supabase
+        .from('data_cleaning_log')
+        .select('id, file_id, kind, detail, undone, made_by, created_at')
+        .eq('case_id', caseId)
+        .order('created_at', { ascending: false }),
+      supabase
+        .from('comments')
+        .select('id, author_id, body, created_at')
+        .eq('case_id', caseId)
+        .order('created_at', { ascending: false }),
+    ])
+
+  const findingsRaw = (findingRows ?? []) as FindingRow[]
+  const actionsRaw = (actionRows ?? []) as ActionRow[]
+  const filesRaw = (fileRows ?? []) as FileRow[]
+  const changesRaw = (changeRows ?? []) as ChangeRow[]
+  const commentsRaw = (commentRows ?? []) as CommentRow[]
+
+  const findingIds = findingsRaw.map((f) => f.id)
+  const actionIds = actionsRaw.map((a) => a.id)
+
+  const [{ data: evidenceRows }, { data: receiptRows }, { data: approvalRows }, { data: rowRows }] = await Promise.all([
+    findingIds.length
+      ? supabase
+          .from('finding_evidence')
+          .select('id, finding_id, file_id, row_number, note')
+          .in('finding_id', findingIds)
+      : Promise.resolve({ data: [] as EvidenceRow[] }),
+    actionIds.length
+      ? supabase
+          .from('receipts')
+          .select('id, action_id, received_by, amount, currency, evidence, received_at')
+          .in('action_id', actionIds)
+      : Promise.resolve({ data: [] as ReceiptRow[] }),
+    actionIds.length
+      ? supabase.from('approvals').select('action_id, decision, reason, created_at').in('action_id', actionIds)
+      : Promise.resolve({ data: [] as ApprovalRow[] }),
+    supabase
+      .from('data_rows')
+      .select('id, file_id, row_number, values_parsed')
+      .eq('case_id', caseId)
+      .order('row_number', { ascending: true }),
+  ])
+
+  const evidenceRaw = (evidenceRows ?? []) as EvidenceRow[]
+  const receiptsRaw = (receiptRows ?? []) as ReceiptRow[]
+  const approvalsRaw = (approvalRows ?? []) as ApprovalRow[]
+  const rowsRaw = (rowRows ?? []) as RowRow[]
+
+  const evidenceByFinding = new Map<string, FindingEvidence[]>()
+  for (const e of evidenceRaw) {
+    const list = evidenceByFinding.get(e.finding_id) ?? []
+    list.push({
+      id: e.id,
+      rowId: e.file_id ? `${e.file_id}:${e.row_number ?? 0}` : e.id,
+      fileId: e.file_id ?? '',
+      sourceRow: e.row_number ?? 0,
+      note: e.note,
+    })
+    evidenceByFinding.set(e.finding_id, list)
+  }
+
+  const findings: Finding[] = findingsRaw.map((f) => {
+    const kind = kindOf(f.rule_id)
+    const confidence = confidenceOf(f.confidence)
+    return {
+      id: f.id,
+      caseId,
+      kind,
+      title: f.title,
+      explanation: f.explanation,
+      rule: RULE_DESCRIPTIONS[kind],
+      confidence,
+      confidenceNote: CONFIDENCE_NOTE[confidence],
+      amount: { amount: Number(f.amount), currency: f.currency ?? currency, asOf: dateOf(f.created_at) },
+      evidence: evidenceByFinding.get(f.id) ?? [],
+      detectedAt: f.created_at,
+      // The findings table records no author, so there is no name to show.
+      detectedBy: '',
+      status: FINDING_STATUS[f.status] ?? 'open',
+    }
+  })
+
+  const approvalsByAction = new Map<string, ApprovalRow[]>()
+  for (const a of approvalsRaw) {
+    const list = approvalsByAction.get(a.action_id) ?? []
+    list.push(a)
+    approvalsByAction.set(a.action_id, list)
+  }
+
+  const actions: ProposedAction[] = actionsRaw.map((a) => {
+    const decisions = approvalsByAction.get(a.id) ?? []
+    const approved = decisions.find((d) => d.decision === 'approved')
+    const rejected = decisions.find((d) => d.decision === 'rejected')
+    const amount: Money = { amount: Number(a.amount), currency: a.currency ?? currency, asOf: dateOf(a.created_at) }
+    return {
+      id: a.id,
+      caseId: a.case_id,
+      findingId: a.finding_id ?? undefined,
+      title: a.title,
+      detail: a.detail,
+      amount,
+      status: a.status as ProposedAction['status'],
+      proposedBy: a.proposed_by,
+      proposedAt: a.created_at,
+      approvedBy: a.approved_by ?? undefined,
+      // The approval row carries the moment of the decision; `updated_at` does
+      // not, because any later change moves it too.
+      approvedAt: approved?.created_at,
+      rejectionReason: rejected?.reason || undefined,
+      receiverId: a.received_by ?? undefined,
+    }
+  })
+
+  const receipts: Receipt[] = receiptsRaw.map((r) => {
+    const action = actionsRaw.find((a) => a.id === r.action_id)
+    return {
+      id: r.id,
+      caseId: action?.case_id ?? caseId,
+      actionId: r.action_id,
+      amount: { amount: Number(r.amount), currency: r.currency ?? currency, asOf: dateOf(r.received_at) },
+      evidence: r.evidence,
+      receivedBy: r.received_by,
+      receivedAt: r.received_at,
+    }
+  })
+
+  const rows: DataRow[] = rowsRaw.map((r) => ({
+    id: r.id,
+    caseId,
+    fileId: r.file_id,
+    sourceRow: r.row_number,
+    values: r.values_parsed ?? {},
+  }))
+
+  const changes: CleaningChange[] = changesRaw.map((c) => ({
+    id: c.id,
+    fileId: c.file_id,
+    // The log records what was done and to which file, not which cell.
+    column: '',
+    row: 0,
+    what: c.detail || c.kind,
+    before: '',
+    after: '',
+    appliedBy: c.made_by ?? '',
+    appliedAt: c.created_at,
+    undone: c.undone,
+  }))
+
+  const files: DataFile[] = filesRaw.map((f) => ({
+    id: f.id,
+    caseId,
+    name: f.name,
+    kind: f.kind === 'excel' ? 'excel' : 'csv',
+    sizeBytes: Number(f.size_bytes),
+    rowCount: Number(f.row_count),
+    uploadedBy: f.uploaded_by ?? '',
+    uploadedAt: f.uploaded_at,
+    readOnly: true,
+    health: healthFor(f, rows, changes),
+  }))
+
+  const comments: Comment[] = commentsRaw.map((c) => ({
+    id: c.id,
+    caseId,
+    authorId: c.author_id ?? '',
+    authorName: c.author_id ? personNameOf(c.author_id) : '',
+    body: c.body,
+    mentions: Array.from(c.body.matchAll(/@(\w+)/g)).map((m) => m[1]),
+    at: c.created_at,
+  }))
+
+  return { findings, actions, receipts, files, rows, changes, comments }
+}
+
+/** Resolves a name from the people already loaded. Falls back to a neutral
+ * label rather than inventing a name. */
+function personNameOf(personId: string): string {
+  const person = personById(personId)
+  return person?.name ?? 'A colleague'
+}
+
+/**
+ * File health, worked out from the rows actually stored.
+ *
+ * Rows, columns and completeness are counted from the data itself. The
+ * problem counts come from the cleaning log, which the app writes when it
+ * cleans a file — so a file that was never cleaned through the app honestly
+ * reports no problems found rather than a guess.
+ */
+function healthFor(file: FileRow, rows: DataRow[], changes: CleaningChange[]): DataHealth {
+  const own = rows.filter((r) => r.fileId === file.id)
+  const columns = new Set<string>()
+  let cells = 0
+  let filled = 0
+  for (const row of own) {
+    for (const [key, value] of Object.entries(row.values)) {
+      columns.add(key)
+      cells += 1
+      if (String(value ?? '').trim() !== '') filled += 1
+    }
+  }
+  const ownChanges = changes.filter((c) => c.fileId === file.id && !c.undone)
+  const countOf = (kind: string) => ownChanges.filter((c) => c.what.toLowerCase().includes(kind)).length
+
+  return {
+    rows: own.length,
+    columns: columns.size,
+    completeness: cells === 0 ? 0 : filled / cells,
+    duplicates: countOf('repeat'),
+    missingFields: countOf('blank'),
+    dateProblems: countOf('date'),
+    mixedCurrencies: 0,
+    checkedAt: file.uploaded_at,
+  }
 }

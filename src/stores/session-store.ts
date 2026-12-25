@@ -23,7 +23,7 @@ import type {
   SavedAsk,
   Scenario,
 } from '@/domain/types'
-import { SAMPLE_CASES, SAMPLE_PEOPLE, personName } from '@/domain/sample-data'
+import { SAMPLE_CASES, SAMPLE_PEOPLE, personName, registerRemotePeople } from '@/domain/sample-data'
 import {
   PolicyError,
   assertCanApprove,
@@ -37,7 +37,12 @@ import {
   signOutSupabase,
   supabaseAuthEnabled,
 } from '@/lib/auth'
-import { createCase as createRemoteCaseRow, listMyCases } from '@/lib/data'
+import {
+  createCase as createRemoteCaseRow,
+  listMyCases,
+  loadCaseWorkspace,
+  loadCompanyPeople,
+} from '@/lib/data'
 
 /**
  * The working state of the app.
@@ -112,6 +117,14 @@ interface SessionState {
   clearRealPerson: () => void
   /** Loads this person's real cases from Supabase, replacing the sample cases. */
   loadRemoteCases: () => Promise<void>
+  /** Loads the signed-in company's people, so names resolve on a real case. */
+  loadRemotePeople: () => Promise<void>
+  /**
+   * Loads one real case's workspace: its findings, actions, receipts, files,
+   * rows, cleaning changes and comments. Only the case being opened is
+   * replaced, so moving between cases never mixes their data.
+   */
+  loadRemoteCaseWorkspace: (caseId: string) => Promise<void>
   /** Opens a new case in Supabase, then reloads the list. */
   createRemoteCase: (input: { name: string; summary: string; sector: BusinessCase['sector']; currency: string }) => Promise<ActionResult>
   enterSampleMode: (personId?: string) => void
@@ -394,6 +407,8 @@ export const useSessionStore = create<SessionState>()(
       },
 
       clearRealPerson: () => {
+        // Forget the real company's people, so the demo path never shows them.
+        registerRemotePeople([])
         set({
           realPerson: null,
           signedIn: false,
@@ -406,8 +421,41 @@ export const useSessionStore = create<SessionState>()(
 
       loadRemoteCases: async () => {
         if (!get().realPerson) return
+        // Names first, so a case that arrives already shows its owner.
+        await get().loadRemotePeople()
         const remote = await listMyCases()
         set({ cases: remote })
+      },
+
+      loadRemotePeople: async () => {
+        const people = await loadCompanyPeople()
+        registerRemotePeople(people)
+      },
+
+      loadRemoteCaseWorkspace: async (caseId) => {
+        if (!get().realPerson) return
+        const workspace = await loadCaseWorkspace(caseId)
+        if (!workspace) return
+
+        const state = get()
+        // Replace only the items that belong to the case being opened. The
+        // cleaning log is keyed by file, so it is replaced by this case's files.
+        const fileIds = new Set(workspace.files.map((f) => f.id))
+        const withoutCase = <T extends { caseId: string }>(list: T[]) =>
+          list.filter((item) => item.caseId !== caseId)
+
+        set({
+          findings: [...withoutCase(state.findings), ...workspace.findings],
+          actions: [...withoutCase(state.actions), ...workspace.actions],
+          receipts: [...withoutCase(state.receipts), ...workspace.receipts],
+          dataFiles: [...withoutCase(state.dataFiles), ...workspace.files],
+          dataRows: [...withoutCase(state.dataRows), ...workspace.rows],
+          cleaningChanges: [
+            ...state.cleaningChanges.filter((change) => !fileIds.has(change.fileId)),
+            ...workspace.changes,
+          ],
+          comments: [...withoutCase(state.comments), ...workspace.comments],
+        })
       },
 
       createRemoteCase: async (input) => {
