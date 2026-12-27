@@ -47,7 +47,9 @@ import {
   markRemoteReceived,
   proposeRemoteAction,
   recordLedgerEntry as recordRemoteLedgerEntry,
+  saveRemoteFile,
   setRemoteCaseStage,
+  undoRemoteCleaningChange,
   verifyCaseLedger,
   type LedgerPayload,
   type LedgerVerdict,
@@ -153,8 +155,8 @@ interface SessionState {
   createCase: (input: NewCaseInput) => BusinessCase
   setCaseStage: (caseId: string, stage: CaseStage, reason?: string) => Promise<ActionResult>
   handOffCase: (caseId: string, toPersonId: string, note: string) => ActionResult
-  addFile: (caseId: string, file: { fileId: string; name: string; kind: 'csv' | 'excel'; sizeBytes: number; rowCount: number; rows: DataRow[]; changes: CleaningChange[]; health: DataFile['health'] }) => void
-  undoCleaningChange: (changeId: string) => void
+  addFile: (caseId: string, file: { fileId: string; name: string; kind: 'csv' | 'excel'; sizeBytes: number; rowCount: number; rows: DataRow[]; rawRows: Record<string, string>[]; changes: CleaningChange[]; health: DataFile['health'] }) => Promise<ActionResult>
+  undoCleaningChange: (changeId: string) => Promise<ActionResult>
   runChecks: (caseId: string) => Finding[]
 
   // ---- findings
@@ -235,6 +237,21 @@ async function recordRemoteDecision(
   })
   await get().loadRemoteCaseWorkspace(caseId)
   await get().loadRemoteCaseLedger(caseId)
+}
+
+/**
+ * The short category the database keeps beside a cleaning change.
+ *
+ * The sentence shown to a person is the detail; this is only a label. It is
+ * worked out from the sentence because the health figures are counted from that
+ * same wording, so the two cannot disagree.
+ */
+function cleaningKind(what: string): string {
+  const w = what.toLowerCase()
+  if (w.includes('repeat')) return 'duplicate'
+  if (w.includes('blank')) return 'blank'
+  if (w.includes('date')) return 'date'
+  return 'clean'
 }
 
 function log(
@@ -674,9 +691,39 @@ export const useSessionStore = create<SessionState>()(
         return { ok: true }
       },
 
-      addFile: (caseId, file) => {
+      addFile: async (caseId, file) => {
         const state = get()
         const person = currentPerson(state)
+
+        // A real case saves the file, its rows and what cleaning did to them in
+        // the database, then reloads so the screen shows what was stored. The
+        // browser never sends a company id; the database works it out.
+        if (isRemote(state)) {
+          const problems =
+            file.health.duplicates + file.health.missingFields + file.health.dateProblems
+          const result = await saveRemoteFile({
+            caseId,
+            name: file.name,
+            kind: file.kind,
+            sizeBytes: file.sizeBytes,
+            health: problems > 0 ? 'needs_review' : 'healthy',
+            // Rows arrive in file order and sourceRow counts from 2 (the header
+            // line is 1), so the original and the cleaned value pair up here.
+            rows: file.rows.map((row) => ({
+              rowNumber: row.sourceRow,
+              raw: file.rawRows[row.sourceRow - 2] ?? {},
+              values: row.values,
+            })),
+            changes: file.changes.map((change) => ({
+              kind: cleaningKind(change.what),
+              detail: change.what,
+            })),
+          })
+          if (!result.ok) return result
+          await get().loadRemoteCaseWorkspace(caseId)
+          return { ok: true }
+        }
+
         // The file id comes from the caller, so the file record and the rows it
         // produced always point at each other.
         const fileId = file.fileId
@@ -704,14 +751,28 @@ export const useSessionStore = create<SessionState>()(
           ],
           audit: [auditEvent(state, `uploaded ${file.name}`), ...state.audit],
         })
+        return { ok: true }
       },
 
-      undoCleaningChange: (changeId) => {
+      undoCleaningChange: async (changeId) => {
+        const state = get()
+
+        if (isRemote(state)) {
+          const result = await undoRemoteCleaningChange(changeId)
+          if (!result.ok) return result
+          // The change knows its file, and the file knows its case.
+          const change = state.cleaningChanges.find((c) => c.id === changeId)
+          const file = state.dataFiles.find((f) => f.id === change?.fileId)
+          if (file) await get().loadRemoteCaseWorkspace(file.caseId)
+          return { ok: true }
+        }
+
         set({
           cleaningChanges: get().cleaningChanges.map((c) =>
             c.id === changeId ? { ...c, undone: true } : c
           ),
         })
+        return { ok: true }
       },
 
       runChecks: (caseId) => {

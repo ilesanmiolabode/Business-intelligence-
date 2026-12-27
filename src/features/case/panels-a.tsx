@@ -228,16 +228,24 @@ export function DataPanel({ businessCase }: { businessCase: BusinessCase }) {
         appliedBy: person ?? 'someone',
         appliedAt: new Date().toISOString(),
       })
-      addFile(businessCase.id, {
+      const result = await addFile(businessCase.id, {
         fileId,
         name: file.name,
         kind: parsed.kind,
         sizeBytes: file.size,
         rowCount: parsed.rows.length,
         rows: cleaned.rows,
+        // The values as they arrived, kept so a cleaned figure can be traced
+        // back to the spreadsheet it came from.
+        rawRows: parsed.rows,
         changes: cleaned.changes,
         health: cleaned.health,
       })
+      if (!result.ok) {
+        setError(result.error ?? t('common.error'))
+        setBusy(false)
+        return
+      }
       setBusy(false)
     } catch {
       setError(t('data.error.parse'))
@@ -401,7 +409,7 @@ export function DataPanel({ businessCase }: { businessCase: BusinessCase }) {
                             {c.undone ? (
                               <Badge variant="secondary">{t('data.undone')}</Badge>
                             ) : (
-                              <Button variant="ghost" size="sm" onClick={() => undo(c.id)}>
+                              <Button variant="ghost" size="sm" onClick={() => void undo(c.id)}>
                                 {t('common.undo')}
                               </Button>
                             )}

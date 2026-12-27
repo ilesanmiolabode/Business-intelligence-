@@ -104,6 +104,23 @@ row, so a caller cannot read columns it has no business seeing.
 (migration 0020). Otherwise the history fills with `approval -> approval` rows
 that look like a mistake to anyone auditing the case.
 
+## Uploading a file
+
+`save_uploaded_file` writes a `data_files` row, every `data_rows` row and every
+`data_cleaning_log` row in one call, so a half-saved upload cannot happen.
+`undo_cleaning_change` marks a change undone rather than deleting it.
+
+Each row carries both the values as they arrived (`raw`) and the values after
+cleaning (`values_parsed`), so a cleaned figure can still be traced back to the
+spreadsheet.
+
+What is stored is the parsed data, not the original file. There is no private
+file storage yet, so `storage_path` stays null.
+
+The `health` column is a coarse flag: `healthy` or `needs_review`. The detailed
+health figures are worked out from the rows and the cleaning log when the case is
+read, so they cannot drift out of step with the data.
+
 ## Keeping the project awake
 
 A free Supabase project pauses after a week with no activity. Two things stop
@@ -132,9 +149,9 @@ be walked without an account.
 
 Still to wire:
 
-- Uploading and cleaning files into the database. The tables exist; the browser
-  still cleans in memory.
-- Private file storage with expiring links, and the daily backup job.
+- Private file storage with expiring links, and the daily backup job. The parsed
+  rows are stored, but the original file is not, so data_files.storage_path
+  stays null and nothing can be downloaded back.
 - Case activity. There is no case-activity table: `audit_events` records company
   and invitation events only, so the Activity tab has no real source yet.
 

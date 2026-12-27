@@ -28,7 +28,9 @@ import {
   decideRemoteAction,
   markRemoteReceived,
   proposeRemoteAction,
+  saveRemoteFile,
   setRemoteCaseStage,
+  undoRemoteCleaningChange,
 } from './data'
 
 /** The arguments of the single rpc call the last write made. */
@@ -180,6 +182,110 @@ describe('refusals from the database', () => {
       ok: false,
       error: 'You cannot approve work you proposed yourself. Ask someone else.',
     })
+  })
+})
+
+describe('saveRemoteFile', () => {
+  it('sends the file, its rows and its cleaning changes', async () => {
+    const result = await saveRemoteFile({
+      caseId: 'case-1',
+      name: 'work-done.csv',
+      kind: 'csv',
+      sizeBytes: 2048,
+      health: 'needs_review',
+      rows: [
+        {
+          rowNumber: 2,
+          raw: { customer: ' Acme ', invoiced: '100' },
+          values: { customer: 'Acme', invoiced: '100' },
+        },
+      ],
+      changes: [{ kind: 'trim', detail: 'Removed spaces at the start and end' }],
+    })
+
+    expect(result).toEqual({ ok: true })
+    expect(lastCall()).toEqual([
+      'save_uploaded_file',
+      {
+        p_case: 'case-1',
+        p_name: 'work-done.csv',
+        p_kind: 'csv',
+        p_size_bytes: 2048,
+        p_health: 'needs_review',
+        p_rows: [
+          {
+            row_number: 2,
+            raw: { customer: ' Acme ', invoiced: '100' },
+            values_parsed: { customer: 'Acme', invoiced: '100' },
+          },
+        ],
+        p_changes: [{ kind: 'trim', detail: 'Removed spaces at the start and end' }],
+      },
+    ])
+  })
+
+  it('keeps the original values beside the cleaned ones', async () => {
+    await saveRemoteFile({
+      caseId: 'case-1',
+      name: 'work-done.csv',
+      kind: 'csv',
+      sizeBytes: 10,
+      health: 'healthy',
+      rows: [{ rowNumber: 3, raw: { a: ' x ' }, values: { a: 'x' } }],
+      changes: [],
+    })
+
+    // A cleaned figure has to be traceable back to the spreadsheet, so the
+    // original is sent as well as the cleaned value.
+    const rows = lastCall()[1].p_rows as Array<Record<string, unknown>>
+    expect(rows[0]).toMatchObject({
+      raw: { a: ' x ' },
+      values_parsed: { a: 'x' },
+    })
+  })
+
+  it('turns a refusal into a plain sentence', async () => {
+    refuseWith('You do not have permission to add files to this case.')
+
+    const result = await saveRemoteFile({
+      caseId: 'case-1',
+      name: 'work-done.csv',
+      kind: 'csv',
+      sizeBytes: 10,
+      health: 'healthy',
+      rows: [],
+      changes: [],
+    })
+
+    expect(result).toEqual({
+      ok: false,
+      error: 'You do not have permission to add files to this case.',
+    })
+  })
+
+  it('names the file type problem rather than a generic error', async () => {
+    refuseWith('That file type is not supported.')
+
+    const result = await saveRemoteFile({
+      caseId: 'case-1',
+      name: 'notes.txt',
+      kind: 'csv',
+      sizeBytes: 10,
+      health: 'healthy',
+      rows: [],
+      changes: [],
+    })
+
+    expect(result).toEqual({ ok: false, error: 'That file type is not supported.' })
+  })
+})
+
+describe('undoRemoteCleaningChange', () => {
+  it('sends the change id', async () => {
+    const result = await undoRemoteCleaningChange('change-4')
+
+    expect(result).toEqual({ ok: true })
+    expect(lastCall()).toEqual(['undo_cleaning_change', { p_change: 'change-4' }])
   })
 })
 

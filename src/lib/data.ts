@@ -723,6 +723,72 @@ export async function setRemoteCaseStage(
   return { ok: true }
 }
 
+// ---------------------------------------------------------------- slice 6
+//
+// Uploading and cleaning. The database already held these tables and the case
+// workspace already read them; nothing wrote to them, so an uploaded file was
+// lost on refresh.
+
+/** Turns a refusal from the database into a plain sentence. */
+function fileErrorMessage(message: string | undefined): string {
+  const m = (message ?? '').toLowerCase()
+  if (m.includes('permission')) return 'You do not have permission to add files to this case.'
+  if (m.includes('not found')) return 'That could not be found.'
+  if (m.includes('file type')) return 'That file type is not supported.'
+  if (m.includes('give the file a name')) return 'Give the file a name.'
+  if (m.includes('could not be read')) return 'That file could not be read.'
+  return 'That file could not be saved. Please try again.'
+}
+
+/**
+ * Saves an uploaded file, its rows and what cleaning did to them, in one call.
+ *
+ * Each row carries both the values as they arrived and the values after
+ * cleaning, so a figure can still be traced back to the spreadsheet. The
+ * browser never sends a company id: the database works it out from the case.
+ */
+export async function saveRemoteFile(input: {
+  caseId: string
+  name: string
+  kind: 'csv' | 'excel'
+  sizeBytes: number
+  health: string
+  rows: Array<{ rowNumber: number; raw: Record<string, string>; values: Record<string, string> }>
+  changes: Array<{ kind: string; detail: string }>
+}): Promise<{ ok: boolean; error?: string }> {
+  if (!supabase) return { ok: false, error: 'No database is connected.' }
+  const { error } = await supabase.rpc('save_uploaded_file', {
+    p_case: input.caseId,
+    p_name: input.name,
+    p_kind: input.kind,
+    p_size_bytes: input.sizeBytes,
+    p_health: input.health,
+    p_rows: input.rows.map((r) => ({
+      row_number: r.rowNumber,
+      raw: r.raw,
+      values_parsed: r.values,
+    })),
+    p_changes: input.changes.map((c) => ({ kind: c.kind, detail: c.detail })),
+  })
+  if (error) return { ok: false, error: fileErrorMessage(error.message) }
+  return { ok: true }
+}
+
+/**
+ * Marks a cleaning change as undone.
+ *
+ * The change is not deleted: the record of what was done, and that it was
+ * reversed, stays visible.
+ */
+export async function undoRemoteCleaningChange(
+  changeId: string
+): Promise<{ ok: boolean; error?: string }> {
+  if (!supabase) return { ok: false, error: 'No database is connected.' }
+  const { error } = await supabase.rpc('undo_cleaning_change', { p_change: changeId })
+  if (error) return { ok: false, error: fileErrorMessage(error.message) }
+  return { ok: true }
+}
+
 // ---------------------------------------------------------------- slice 4
 //
 // The Decision Ledger. The chain is written by database triggers and checked

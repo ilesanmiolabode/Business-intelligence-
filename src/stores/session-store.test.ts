@@ -28,6 +28,8 @@ const {
   markRemoteReceived,
   setRemoteCaseStage,
   verifyCaseLedger,
+  saveRemoteFile,
+  undoRemoteCleaningChange,
 } = vi.hoisted(() => ({
   proposeRemoteAction: vi.fn(),
   recordLedgerEntry: vi.fn(),
@@ -40,6 +42,8 @@ const {
   markRemoteReceived: vi.fn(),
   setRemoteCaseStage: vi.fn(),
   verifyCaseLedger: vi.fn(),
+  saveRemoteFile: vi.fn(),
+  undoRemoteCleaningChange: vi.fn(),
 }))
 
 vi.mock('@/lib/data', () => ({
@@ -52,7 +56,9 @@ vi.mock('@/lib/data', () => ({
   markRemoteReceived,
   proposeRemoteAction,
   recordLedgerEntry,
+  saveRemoteFile,
   setRemoteCaseStage,
+  undoRemoteCleaningChange,
   verifyCaseLedger,
 }))
 
@@ -85,6 +91,8 @@ beforeEach(() => {
   loadCaseLedger.mockResolvedValue([])
   loadCompanyPeople.mockResolvedValue([])
   createCase.mockResolvedValue({ ok: true })
+  saveRemoteFile.mockResolvedValue({ ok: true })
+  undoRemoteCleaningChange.mockResolvedValue({ ok: true })
 })
 
 describe('a real case', () => {
@@ -202,5 +210,173 @@ describe('a sample case', () => {
 
     expect(proposeRemoteAction).not.toHaveBeenCalled()
     expect(recordLedgerEntry).not.toHaveBeenCalled()
+  })
+})
+
+describe('uploading a file', () => {
+  /** One uploaded row, as the browser hands it to the store. */
+  const uploadedRow = {
+    id: 'row-1',
+    caseId: 'case-real',
+    fileId: 'file-1',
+    sourceRow: 2,
+    values: { customer: 'Acme', invoiced: '100' },
+  }
+
+  /** The same row as it arrived, before cleaning. */
+  const originalRow = { customer: ' Acme ', invoiced: '100' }
+
+  const uploadedChange = {
+    id: 'change-1',
+    fileId: 'file-1',
+    column: 'customer',
+    row: 2,
+    what: 'Removed spaces at the start and end',
+    before: '" Acme "',
+    after: '"Acme"',
+    appliedBy: 'someone',
+    appliedAt: '2026-01-01T00:00:00.000Z',
+    undone: false,
+  }
+
+  const cleanHealth = {
+    rows: 1,
+    columns: 2,
+    completeness: 1,
+    duplicates: 0,
+    missingFields: 0,
+    dateProblems: 0,
+    mixedCurrencies: 0,
+    checkedAt: '2026-01-01T00:00:00.000Z',
+  }
+
+  const upload = (overrides: Record<string, unknown> = {}) =>
+    useSessionStore.getState().addFile('case-real', {
+      fileId: 'file-1',
+      name: 'work-done.csv',
+      kind: 'csv',
+      sizeBytes: 2048,
+      rowCount: 1,
+      rows: [uploadedRow],
+      rawRows: [originalRow],
+      changes: [uploadedChange],
+      health: cleanHealth,
+      ...overrides,
+    } as never)
+
+  it('saves the file, its rows and its cleaning changes to the database', async () => {
+    signInToRealCase()
+
+    const result = await upload()
+
+    expect(result).toEqual({ ok: true })
+    expect(saveRemoteFile).toHaveBeenCalledWith({
+      caseId: 'case-real',
+      name: 'work-done.csv',
+      kind: 'csv',
+      sizeBytes: 2048,
+      health: 'healthy',
+      rows: [
+        {
+          rowNumber: 2,
+          raw: { customer: ' Acme ', invoiced: '100' },
+          values: { customer: 'Acme', invoiced: '100' },
+        },
+      ],
+      changes: [{ kind: 'clean', detail: 'Removed spaces at the start and end' }],
+    })
+  })
+
+  it('pairs each cleaned row with the values it came from', async () => {
+    signInToRealCase()
+
+    await upload()
+
+    const sent = saveRemoteFile.mock.calls[0][0]
+    expect(sent.rows[0].raw).toEqual(originalRow)
+    expect(sent.rows[0].values).toEqual(uploadedRow.values)
+  })
+
+  it('marks a file with problems as needing review', async () => {
+    signInToRealCase()
+
+    await upload({ health: { ...cleanHealth, duplicates: 1 } })
+
+    expect(saveRemoteFile.mock.calls[0][0].health).toBe('needs_review')
+  })
+
+  it('writes nothing to the browser copy, so the screen cannot show a file that was never saved', async () => {
+    signInToRealCase()
+
+    await upload()
+
+    expect(useSessionStore.getState().dataFiles).toHaveLength(0)
+    expect(useSessionStore.getState().dataRows).toHaveLength(0)
+  })
+
+  it('passes a refusal back rather than pretending the file was saved', async () => {
+    signInToRealCase()
+    saveRemoteFile.mockResolvedValue({
+      ok: false,
+      error: 'You do not have permission to add files to this case.',
+    })
+
+    const result = await upload()
+
+    expect(result).toEqual({
+      ok: false,
+      error: 'You do not have permission to add files to this case.',
+    })
+    expect(useSessionStore.getState().dataFiles).toHaveLength(0)
+  })
+
+  it('keeps a sample upload in the browser', async () => {
+    const sampleCase = SAMPLE_CASES[0]
+    const member = sampleCase.members[0]
+
+    useSessionStore.setState({
+      signedIn: true,
+      realPerson,
+      sampleMode: true,
+      viewingAsId: member.personId,
+      currentPersonId: member.personId,
+      cases: SAMPLE_CASES,
+      dataFiles: [],
+      dataRows: [],
+      cleaningChanges: [],
+    })
+
+    await upload()
+
+    expect(saveRemoteFile).not.toHaveBeenCalled()
+    expect(useSessionStore.getState().dataFiles).toHaveLength(1)
+  })
+})
+
+describe('undoing a cleaning change', () => {
+  it('asks the database for a real case', async () => {
+    signInToRealCase()
+    useSessionStore.setState({
+      dataFiles: [{ ...remoteCase, id: 'file-1', caseId: 'case-real' } as never],
+      cleaningChanges: [
+        {
+          id: 'change-1',
+          fileId: 'file-1',
+          column: 'customer',
+          row: 2,
+          what: 'Removed spaces at the start and end',
+          before: '" Acme "',
+          after: '"Acme"',
+          appliedBy: 'someone',
+          appliedAt: '2026-01-01T00:00:00.000Z',
+          undone: false,
+        },
+      ],
+    })
+
+    const result = await useSessionStore.getState().undoCleaningChange('change-1')
+
+    expect(result).toEqual({ ok: true })
+    expect(undoRemoteCleaningChange).toHaveBeenCalledWith('change-1')
   })
 })
