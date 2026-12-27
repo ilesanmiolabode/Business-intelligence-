@@ -2,15 +2,15 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { SAMPLE_CASES, SAMPLE_PEOPLE } from '@/domain/sample-data'
 
 /**
- * Which path a money action takes.
+ * Which path a write takes: the browser's copy, or the database.
  *
- * The store has two ways to record an action: the sample path, which writes to
+ * The store has two ways to record a change: the sample path, which writes to
  * the browser's own copy of the data, and the real path, which asks the
  * database. They must not be mixed up. If the store took the sample path for a
- * real case, the screen would show an action that was never saved anywhere —
- * the person would believe money was in motion when it was not. If it took the
- * real path for a sample case, the demo would try to write to a database it has
- * no business writing to.
+ * real case, the screen would show a change that was never saved anywhere —
+ * someone would believe money was in motion, or a file was stored, when it was
+ * not. If it took the real path for a sample case, the demo would try to write
+ * to a database it has no business writing to.
  *
  * The database decides who may do what; these tests check that the store asks
  * the database at all, and that it writes nothing locally when it does.
