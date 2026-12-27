@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { render } from 'vitest-browser-react'
 import { userEvent } from 'vitest/browser'
+import { I18nProvider } from '@/i18n'
 import { SignOutDialog } from './sign-out-dialog'
 
 const navigate = vi.fn()
@@ -28,10 +29,19 @@ describe('SignOutDialog', () => {
     vi.clearAllMocks()
   })
 
-  it('calls auth.reset and navigates to sign-in with current location as redirect', async () => {
-    const { getByRole } = await render(
-      <SignOutDialog open onOpenChange={vi.fn()} />
+  /**
+   * The dialog translates its own labels, so it needs the provider the app
+   * wraps everything in (main.tsx). Rendering it bare throws.
+   */
+  const renderDialog = () =>
+    render(
+      <I18nProvider>
+        <SignOutDialog open onOpenChange={vi.fn()} />
+      </I18nProvider>
     )
+
+  it('calls auth.reset and navigates to sign-in with current location as redirect', async () => {
+    const { getByRole } = await renderDialog()
 
     await userEvent.click(getByRole('button', { name: /^Sign out$/i }))
 
@@ -44,9 +54,7 @@ describe('SignOutDialog', () => {
   })
 
   it('does not call reset or navigate when Cancel is clicked', async () => {
-    const { getByRole } = await render(
-      <SignOutDialog open onOpenChange={vi.fn()} />
-    )
+    const { getByRole } = await renderDialog()
 
     await userEvent.click(getByRole('button', { name: /^Cancel$/i }))
 

@@ -34,6 +34,7 @@ export const en = {
   'common.edit': 'Edit',
   'common.delete': 'Delete',
   'common.export': 'Export',
+  'common.error': 'Something went wrong. Please try again.',
   'common.print': 'Print',
   'common.download': 'Download',
   'common.copy': 'Copy',
@@ -113,6 +114,9 @@ export const en = {
 
   // ---------------------------------------------------------------- auth
   'auth.signIn': 'Sign in',
+  'auth.signOut': 'Sign out',
+  'auth.signOutConfirm': 'Are you sure you want to sign out?',
+  'auth.back': 'Back',
   'auth.signUp': 'Create your account',
   'auth.email': 'Email address',
   'auth.password': 'Password',
@@ -312,6 +316,10 @@ export const en = {
   'workspace.nextStep': 'Next step',
   'workspace.whoWaitingOnWhom': 'Who is waiting on whom',
   'workspace.stageProgress': 'Stage progress',
+  'workspace.stage.label': 'Move this case along',
+  'workspace.stage.current': 'Now at',
+  'workspace.stage.advance': 'Move to the next stage',
+  'workspace.stage.reason': 'Why is it moving?',
   'workspace.notFound': 'That case could not be found.',
   'workspace.notFound.body': 'It may have been removed, or you may not have access to it.',
   'workspace.backToCases': 'Go to cases',
@@ -385,6 +393,7 @@ export const en = {
 
   // ---------------------------------------------------------------- actions
   'actions.title': 'Actions',
+  'actions.hand_off_case': 'Hand this case to someone else',
   'actions.propose': 'Propose an action',
   'actions.newTitle': 'What to do',
   'actions.newDetail': 'Why, in plain words',
@@ -508,6 +517,14 @@ export const en = {
   'settings.security.lastChanged': 'Password last changed {when}',
   'settings.appearance.intro': 'Choose how the app looks. Your choice is remembered.',
   'settings.language.intro': 'Choose the language you read in.',
+  'settings.database.title': 'Database health',
+  'settings.database.detail': 'Whether the database is awake and being checked every day.',
+  'settings.database.lastCheck': 'Last check',
+  'settings.database.hoursSince': 'Hours since last check',
+  'settings.database.checks': 'Checks recorded',
+  'settings.database.check': 'Check now',
+  'settings.database.notConfigured': 'No database is connected.',
+  'settings.database.unreachable': 'The database could not be reached.',
 
   // ---------------------------------------------------------------- help
   'help.title': 'Help',
@@ -567,6 +584,8 @@ export const en = {
   'sample.readOnly': 'Sample case, read only. No account needed.',
   'sample.exit': 'Leave sample',
   'sample.banner': 'Sample mode',
+  'sample.mode': 'Sample mode',
+  'sample.mode.detail': 'These are demo people and demo companies, not real customers.',
   'sample.notReal': 'These are demo people and demo companies, not real customers.',
   'sample.noRealData': 'Sample mode never mixes with real company information.',
 
