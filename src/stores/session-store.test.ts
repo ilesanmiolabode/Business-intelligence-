@@ -30,6 +30,7 @@ const {
   verifyCaseLedger,
   saveRemoteFile,
   undoRemoteCleaningChange,
+  createRemoteFileDownloadUrl,
 } = vi.hoisted(() => ({
   proposeRemoteAction: vi.fn(),
   recordLedgerEntry: vi.fn(),
@@ -44,10 +45,12 @@ const {
   verifyCaseLedger: vi.fn(),
   saveRemoteFile: vi.fn(),
   undoRemoteCleaningChange: vi.fn(),
+  createRemoteFileDownloadUrl: vi.fn(),
 }))
 
 vi.mock('@/lib/data', () => ({
   createCase,
+  createRemoteFileDownloadUrl,
   decideRemoteAction,
   listMyCases,
   loadCaseLedger,
@@ -93,6 +96,10 @@ beforeEach(() => {
   createCase.mockResolvedValue({ ok: true })
   saveRemoteFile.mockResolvedValue({ ok: true })
   undoRemoteCleaningChange.mockResolvedValue({ ok: true })
+  createRemoteFileDownloadUrl.mockResolvedValue({
+    ok: true,
+    url: 'https://example.supabase.co/signed/abc?token=xyz',
+  })
 })
 
 describe('a real case', () => {
@@ -284,6 +291,7 @@ describe('uploading a file', () => {
         },
       ],
       changes: [{ kind: 'clean', detail: 'Removed spaces at the start and end' }],
+      storagePath: null,
     })
   })
 
@@ -378,5 +386,140 @@ describe('undoing a cleaning change', () => {
 
     expect(result).toEqual({ ok: true })
     expect(undoRemoteCleaningChange).toHaveBeenCalledWith('change-1')
+  })
+})
+
+describe('downloading the original of a file', () => {
+  /** A stored file, as the case workspace would return it. */
+  const storedFile = {
+    id: 'file-1',
+    caseId: 'case-real',
+    name: 'work-done.csv',
+    kind: 'csv',
+    sizeBytes: 2048,
+    rowCount: 2,
+    uploadedBy: 'Someone',
+    uploadedAt: '2026-01-01T00:00:00.000Z',
+    readOnly: true,
+    storagePath: 'case-real/obj-9',
+    health: {
+      rows: 2,
+      columns: 2,
+      completeness: 1,
+      duplicates: 0,
+      missingFields: 0,
+      dateProblems: 0,
+      mixedCurrencies: 0,
+      checkedAt: '2026-01-01T00:00:00.000Z',
+    },
+  }
+
+  const withFile = (storagePath: string | null) =>
+    useSessionStore.setState({ dataFiles: [{ ...storedFile, storagePath } as never] })
+
+  it('asks for a link to the file that was stored', async () => {
+    signInToRealCase()
+    withFile('case-real/obj-9')
+
+    const result = await useSessionStore.getState().downloadFile('file-1')
+
+    expect(result).toEqual({
+      ok: true,
+      url: 'https://example.supabase.co/signed/abc?token=xyz',
+    })
+    expect(createRemoteFileDownloadUrl).toHaveBeenCalledWith('case-real/obj-9')
+  })
+
+  it('says so plainly when the original was never stored', async () => {
+    signInToRealCase()
+    withFile(null)
+
+    const result = await useSessionStore.getState().downloadFile('file-1')
+
+    expect(result).toEqual({ ok: false, error: 'The original of this file was not stored.' })
+    // Nothing to ask for, so nothing is asked.
+    expect(createRemoteFileDownloadUrl).not.toHaveBeenCalled()
+  })
+
+  it('says so plainly for a sample file', async () => {
+    useSessionStore.setState({
+      signedIn: true,
+      realPerson,
+      sampleMode: true,
+      cases: SAMPLE_CASES,
+      dataFiles: [{ ...storedFile, storagePath: 'case-real/obj-9' } as never],
+    })
+
+    const result = await useSessionStore.getState().downloadFile('file-1')
+
+    expect(result).toEqual({
+      ok: false,
+      error: 'The original of a sample file is not stored.',
+    })
+  })
+
+  it('passes on a refusal rather than handing over a dead link', async () => {
+    signInToRealCase()
+    withFile('case-real/obj-9')
+    createRemoteFileDownloadUrl.mockResolvedValue({
+      ok: false,
+      error: 'You do not have permission to add files to this case.',
+    })
+
+    const result = await useSessionStore.getState().downloadFile('file-1')
+
+    expect(result).toEqual({
+      ok: false,
+      error: 'You do not have permission to add files to this case.',
+    })
+  })
+})
+
+describe('recording where the original lives', () => {
+  const upload = (storagePath?: string | null) =>
+    useSessionStore.getState().addFile('case-real', {
+      fileId: 'file-1',
+      name: 'work-done.csv',
+      kind: 'csv',
+      sizeBytes: 2048,
+      rowCount: 1,
+      rows: [
+        {
+          id: 'row-1',
+          caseId: 'case-real',
+          fileId: 'file-1',
+          sourceRow: 2,
+          values: { customer: 'Acme' },
+        },
+      ],
+      rawRows: [{ customer: 'Acme' }],
+      changes: [],
+      health: {
+        rows: 1,
+        columns: 1,
+        completeness: 1,
+        duplicates: 0,
+        missingFields: 0,
+        dateProblems: 0,
+        mixedCurrencies: 0,
+        checkedAt: '2026-01-01T00:00:00.000Z',
+      },
+      storagePath,
+    } as never)
+
+  it('sends the storage path so the file can be found again later', async () => {
+    signInToRealCase()
+
+    await upload('case-real/obj-9')
+
+    expect(saveRemoteFile.mock.calls[0][0].storagePath).toBe('case-real/obj-9')
+  })
+
+  it('saves the rows when no original was stored', async () => {
+    signInToRealCase()
+
+    await upload(null)
+
+    expect(saveRemoteFile.mock.calls[0][0].storagePath).toBeNull()
   })
 })

@@ -235,6 +235,14 @@ export interface DataFile {
   uploadedAt: string
   /** Originals are kept read-only. */
   readOnly: true
+  /**
+   * Where the original file is kept, so it can be downloaded again later.
+   *
+   * Null when the file was added before originals were stored, or when the
+   * original could not be kept. The rows that were read out of it are still
+   * there either way.
+   */
+  storagePath: string | null
   health: DataHealth
 }
 

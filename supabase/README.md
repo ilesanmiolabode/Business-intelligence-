@@ -114,12 +114,61 @@ Each row carries both the values as they arrived (`raw`) and the values after
 cleaning (`values_parsed`), so a cleaned figure can still be traced back to the
 spreadsheet.
 
-What is stored is the parsed data, not the original file. There is no private
-file storage yet, so `storage_path` stays null.
-
 The `health` column is a coarse flag: `healthy` or `needs_review`. The detailed
 health figures are worked out from the rows and the cleaning log when the case is
 read, so they cannot drift out of step with the data.
+
+## Keeping the original file
+
+The rows read out of a spreadsheet are not the spreadsheet. The original bytes go
+to a private `case-files` bucket, and `data_files.storage_path` records where, so
+the file a person uploaded can be downloaded again after a refresh, after
+signing out, and months later.
+
+The order matters: the bytes are uploaded first, and the rows are saved only
+afterwards. If the file cannot be stored, nothing is saved. A file record
+pointing at bytes that were never written would be worse than no record.
+
+### Why not Google Drive
+
+Pushing files to a person's Google Drive would have been the obvious way to "not
+lose the file". It was rejected, for reasons that matter in a business
+investigation:
+
+- It needs OAuth consent and then a long-lived refresh token — a credential to
+  somebody's whole Drive, not just to one file. That is another secret to
+  protect, rotate and revoke.
+- Files would land in a person's personal Drive, outside the company's control.
+  When that person leaves, the evidence leaves with them.
+- Access would be decided by Drive's sharing rules rather than by the company
+  isolation every other table here already enforces. Two systems deciding who
+  may see what is how access leaks.
+
+Supabase Storage is already in the project: the same signed-in session decides
+who may touch a file, through the same company-scoped helpers the database tables
+use.
+
+### How a path decides who may read it
+
+Every object lives at `case_id / file_uuid`.
+
+The first folder is the case. The policies read it with
+`public.case_of_storage_path()` and ask `can_read_case()` or `can_edit_case()` —
+the same helpers the row level security policies on `data_files` already use. So
+a file is readable by exactly the people who can read the case, and writable by
+exactly the people who can edit it. One rule, in one place, for both the rows and
+the original.
+
+A malformed path has no case in it, so the helper answers null and both helpers
+answer false. Anything that does not fit the shape is refused rather than
+guessed at.
+
+`save_uploaded_file` also refuses a `storage_path` that does not sit under the
+case the file is being saved into, so a caller cannot record a file in one case
+while pointing its download at another case's object.
+
+Downloads are signed links that last five minutes. The bucket is private, so
+nothing is published to the internet.
 
 ## Keeping the project awake
 
@@ -149,9 +198,8 @@ be walked without an account.
 
 Still to wire:
 
-- Private file storage with expiring links, and the daily backup job. The parsed
-  rows are stored, but the original file is not, so data_files.storage_path
-  stays null and nothing can be downloaded back.
+- The daily backup job. Originals are kept, but nothing copies them off the
+  project yet, so a project-level loss would take them with it.
 - Case activity. There is no case-activity table: `audit_events` records company
   and invitation events only, so the Activity tab has no real source yet.
 

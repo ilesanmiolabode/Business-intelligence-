@@ -246,6 +246,8 @@ export function buildDataFile(
     uploadedBy: ctx.uploadedBy,
     uploadedAt: ctx.uploadedAt,
     readOnly: true,
+    // A demo file exists only in the browser, so there is nothing to download.
+    storagePath: null,
     health: ctx.health,
   }
 }

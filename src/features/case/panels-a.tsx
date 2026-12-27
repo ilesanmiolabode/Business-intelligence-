@@ -4,6 +4,7 @@ import {
   ArrowRight,
   CheckCircle2,
   Database,
+  Download,
   FileSpreadsheet,
   FlaskConical,
   Play,
@@ -11,7 +12,8 @@ import {
   Upload,
 } from 'lucide-react'
 import { useI18n } from '@/i18n'
-import type { BusinessCase, Finding } from '@/domain/types'
+import type { BusinessCase, DataFile, Finding } from '@/domain/types'
+import { caseFilePath, uploadRemoteFileObject } from '@/lib/data'
 import { useCurrentPerson, useSessionStore, useCaseItems } from '@/stores/session-store'
 import { accessOnCase } from '@/domain/policy'
 import { personById } from '@/domain/sample-data'
@@ -199,9 +201,32 @@ export function DataPanel({ businessCase }: { businessCase: BusinessCase }) {
   const undo = useSessionStore((s) => s.undoCleaningChange)
   const person = useSessionStore((s) => s.viewingAsId ?? s.currentPersonId)
 
+  const downloadFile = useSessionStore((s) => s.downloadFile)
   const inputRef = useRef<HTMLInputElement>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+
+  /**
+   * Hands the person the file they originally uploaded.
+   *
+   * The link is short-lived and only works for someone the case already lets
+   * in, so the browser asks for one when it is needed rather than keeping one.
+   */
+  const download = async (f: DataFile) => {
+    setError(null)
+    const result = await downloadFile(f.id)
+    if (!result.ok || !result.url) {
+      setError(result.error ?? t('common.error'))
+      return
+    }
+    const link = document.createElement('a')
+    link.href = result.url
+    link.download = f.name
+    link.rel = 'noopener'
+    document.body.appendChild(link)
+    link.click()
+    link.remove()
+  }
 
   const ingest = async (file: File) => {
     setError(null)
@@ -228,6 +253,22 @@ export function DataPanel({ businessCase }: { businessCase: BusinessCase }) {
         appliedBy: person ?? 'someone',
         appliedAt: new Date().toISOString(),
       })
+
+      // Keep the original before recording the rows. If the bytes cannot be
+      // stored, nothing is saved: a file record pointing at bytes that were
+      // never written would be worse than no record at all.
+      let storagePath: string | null = null
+      if (!sampleMode) {
+        const objectId = crypto.randomUUID()
+        const stored = await uploadRemoteFileObject(businessCase.id, objectId, file)
+        if (!stored.ok) {
+          setError(stored.error ?? t('common.error'))
+          setBusy(false)
+          return
+        }
+        storagePath = caseFilePath(businessCase.id, objectId)
+      }
+
       const result = await addFile(businessCase.id, {
         fileId,
         name: file.name,
@@ -240,6 +281,7 @@ export function DataPanel({ businessCase }: { businessCase: BusinessCase }) {
         rawRows: parsed.rows,
         changes: cleaned.changes,
         health: cleaned.health,
+        storagePath,
       })
       if (!result.ok) {
         setError(result.error ?? t('common.error'))
@@ -324,6 +366,17 @@ export function DataPanel({ businessCase }: { businessCase: BusinessCase }) {
                     <span className="font-medium">{f.name}</span>
                     <Badge variant="outline">{f.kind.toUpperCase()}</Badge>
                     <Badge variant="secondary">{t('data.originalReadOnly')}</Badge>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      className="ml-auto"
+                      disabled={!f.storagePath}
+                      title={f.storagePath ? t('data.downloadOriginal') : t('data.originalNotStored')}
+                      onClick={() => void download(f)}
+                    >
+                      <Download className="size-3.5" aria-hidden="true" />
+                      {t('data.download')}
+                    </Button>
                   </div>
                   <p className="mt-1 text-sm text-muted-foreground">
                     {f.rowCount.toLocaleString('en-NG')} rows ·{' '}

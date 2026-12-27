@@ -16,21 +16,33 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 // vi.mock is hoisted above the imports, so the spy has to be created inside a
 // hoisted block to exist by the time the factory runs.
-const { rpc } = vi.hoisted(() => ({ rpc: vi.fn() }))
+const { rpc, storageUpload, storageSignedUrl } = vi.hoisted(() => ({
+  rpc: vi.fn(),
+  storageUpload: vi.fn(),
+  storageSignedUrl: vi.fn(),
+}))
 
 vi.mock('@/lib/supabase', () => ({
-  supabase: { rpc },
+  supabase: {
+    rpc,
+    storage: {
+      from: () => ({ upload: storageUpload, createSignedUrl: storageSignedUrl }),
+    },
+  },
   supabaseConfigured: true,
   readDatabaseHealth: vi.fn(),
 }))
 
 import {
+  caseFilePath,
+  createRemoteFileDownloadUrl,
   decideRemoteAction,
   markRemoteReceived,
   proposeRemoteAction,
   saveRemoteFile,
   setRemoteCaseStage,
   undoRemoteCleaningChange,
+  uploadRemoteFileObject,
 } from './data'
 
 /** The arguments of the single rpc call the last write made. */
@@ -220,6 +232,7 @@ describe('saveRemoteFile', () => {
           },
         ],
         p_changes: [{ kind: 'trim', detail: 'Removed spaces at the start and end' }],
+        p_storage_path: null,
       },
     ])
   })
@@ -277,6 +290,130 @@ describe('saveRemoteFile', () => {
     })
 
     expect(result).toEqual({ ok: false, error: 'That file type is not supported.' })
+  })
+})
+
+describe('keeping the original file', () => {
+  beforeEach(() => {
+    storageUpload.mockReset()
+    storageSignedUrl.mockReset()
+  })
+
+  it('puts the case first in the path, because that is what decides access', () => {
+    expect(caseFilePath('case-1', 'obj-9')).toBe('case-1/obj-9')
+  })
+
+  it('uploads the bytes to the case folder under a name that cannot clash', async () => {
+    storageUpload.mockResolvedValue({ data: {}, error: null })
+    const file = new File(['a,b'], 'work done.csv', { type: 'text/csv' })
+
+    const result = await uploadRemoteFileObject('case-1', 'obj-9', file)
+
+    expect(result).toEqual({ ok: true })
+    expect(storageUpload).toHaveBeenCalledWith(
+      'case-1/obj-9',
+      file,
+      expect.objectContaining({ contentType: 'text/csv', upsert: false })
+    )
+  })
+
+  it('never overwrites an existing object', async () => {
+    storageUpload.mockResolvedValue({ data: {}, error: null })
+
+    await uploadRemoteFileObject('case-1', 'obj-9', new File(['x'], 'x.csv'))
+
+    expect(storageUpload.mock.calls[0][2].upsert).toBe(false)
+  })
+
+  it('turns a permission refusal into a sentence about the case', async () => {
+    storageUpload.mockResolvedValue({
+      data: null,
+      error: { message: 'new row violates row-level security policy for table "objects"' },
+    })
+
+    const result = await uploadRemoteFileObject('case-1', 'obj-9', new File(['x'], 'x.csv'))
+
+    expect(result).toEqual({
+      ok: false,
+      error: 'You do not have permission to add files to this case.',
+    })
+  })
+
+  it('asks for a short-lived download link rather than a public url', async () => {
+    storageSignedUrl.mockResolvedValue({
+      data: { signedUrl: 'https://example.supabase.co/signed/abc?token=xyz' },
+      error: null,
+    })
+
+    const result = await createRemoteFileDownloadUrl('case-1/obj-9')
+
+    expect(result).toEqual({
+      ok: true,
+      url: 'https://example.supabase.co/signed/abc?token=xyz',
+    })
+    // 300 seconds: long enough to start a download, short enough to be useless
+    // if it is pasted somewhere.
+    expect(storageSignedUrl).toHaveBeenCalledWith('case-1/obj-9', 300)
+  })
+
+  it('says so when the original is no longer there', async () => {
+    storageSignedUrl.mockResolvedValue({ data: null, error: { message: 'Object not found' } })
+
+    const result = await createRemoteFileDownloadUrl('case-1/gone')
+
+    expect(result).toEqual({ ok: false, error: 'That file is no longer available.' })
+  })
+})
+
+describe('saveRemoteFile and the original', () => {
+  it('records where the original was stored', async () => {
+    await saveRemoteFile({
+      caseId: 'case-1',
+      name: 'work-done.csv',
+      kind: 'csv',
+      sizeBytes: 2048,
+      health: 'healthy',
+      storagePath: 'case-1/obj-9',
+      rows: [],
+      changes: [],
+    })
+
+    expect(lastCall()[1].p_storage_path).toBe('case-1/obj-9')
+  })
+
+  it('saves the rows even when the original could not be stored', async () => {
+    await saveRemoteFile({
+      caseId: 'case-1',
+      name: 'work-done.csv',
+      kind: 'csv',
+      sizeBytes: 2048,
+      health: 'healthy',
+      storagePath: null,
+      rows: [],
+      changes: [],
+    })
+
+    expect(lastCall()[1].p_storage_path).toBeNull()
+  })
+
+  it('passes on a refusal about a path that belongs to another case', async () => {
+    refuseWith('That file does not belong to this case.')
+
+    const result = await saveRemoteFile({
+      caseId: 'case-1',
+      name: 'work-done.csv',
+      kind: 'csv',
+      sizeBytes: 10,
+      health: 'healthy',
+      storagePath: 'case-2/obj-9',
+      rows: [],
+      changes: [],
+    })
+
+    expect(result).toEqual({
+      ok: false,
+      error: 'That file does not belong to this case.',
+    })
   })
 })
 

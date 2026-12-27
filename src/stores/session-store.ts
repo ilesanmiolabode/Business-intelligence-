@@ -46,6 +46,7 @@ import {
   loadCompanyPeople,
   markRemoteReceived,
   proposeRemoteAction,
+  createRemoteFileDownloadUrl,
   recordLedgerEntry as recordRemoteLedgerEntry,
   saveRemoteFile,
   setRemoteCaseStage,
@@ -155,8 +156,15 @@ interface SessionState {
   createCase: (input: NewCaseInput) => BusinessCase
   setCaseStage: (caseId: string, stage: CaseStage, reason?: string) => Promise<ActionResult>
   handOffCase: (caseId: string, toPersonId: string, note: string) => ActionResult
-  addFile: (caseId: string, file: { fileId: string; name: string; kind: 'csv' | 'excel'; sizeBytes: number; rowCount: number; rows: DataRow[]; rawRows: Record<string, string>[]; changes: CleaningChange[]; health: DataFile['health'] }) => Promise<ActionResult>
+  addFile: (caseId: string, file: { fileId: string; name: string; kind: 'csv' | 'excel'; sizeBytes: number; rowCount: number; rows: DataRow[]; rawRows: Record<string, string>[]; changes: CleaningChange[]; health: DataFile['health']; storagePath?: string | null }) => Promise<ActionResult>
   undoCleaningChange: (changeId: string) => Promise<ActionResult>
+  /**
+   * A short-lived link to download one file's original.
+   *
+   * Returns the link rather than opening it, so a caller can decide what to do
+   * with it and so this stays testable.
+   */
+  downloadFile: (fileId: string) => Promise<ActionResult & { url?: string }>
   runChecks: (caseId: string) => Finding[]
 
   // ---- findings
@@ -718,6 +726,9 @@ export const useSessionStore = create<SessionState>()(
               kind: cleaningKind(change.what),
               detail: change.what,
             })),
+            // Where the original bytes were put, so this file can be
+            // downloaded again after a refresh or a new sign-in.
+            storagePath: file.storagePath ?? null,
           })
           if (!result.ok) return result
           await get().loadRemoteCaseWorkspace(caseId)
@@ -739,6 +750,9 @@ export const useSessionStore = create<SessionState>()(
               uploadedBy: person?.name ?? 'Someone',
               uploadedAt: nowIso(),
               readOnly: true,
+              // A sample file is never sent anywhere, so there is no original
+              // to download.
+              storagePath: null,
               health: file.health,
             },
             ...state.dataFiles,
@@ -752,6 +766,28 @@ export const useSessionStore = create<SessionState>()(
           audit: [auditEvent(state, `uploaded ${file.name}`), ...state.audit],
         })
         return { ok: true }
+      },
+
+      downloadFile: async (fileId) => {
+        const state = get()
+        const file = state.dataFiles.find((f) => f.id === fileId)
+        if (!file) return { ok: false, error: 'That file could not be found.' }
+
+        // A sample file only ever lived in the browser, so there is nothing to
+        // fetch. Saying so is better than a dead link.
+        if (isRemote(state) === false) {
+          return { ok: false, error: 'The original of a sample file is not stored.' }
+        }
+
+        if (!file.storagePath) {
+          return { ok: false, error: 'The original of this file was not stored.' }
+        }
+
+        const result = await createRemoteFileDownloadUrl(file.storagePath)
+        if (!result.ok || !result.url) {
+          return { ok: false, error: result.error ?? 'That file could not be downloaded.' }
+        }
+        return { ok: true, url: result.url }
       },
 
       undoCleaningChange: async (changeId) => {

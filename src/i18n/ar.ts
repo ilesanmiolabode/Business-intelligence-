@@ -156,6 +156,9 @@ export const ar: Record<string, string> = {
   'data.changes': 'ما غيّرته',
   'data.preview': 'معاينة',
   'data.originalReadOnly': 'الملف الأصلي، للقراءة فقط',
+  'data.download': 'تنزيل',
+  'data.downloadOriginal': 'تنزيل الملف الأصلي',
+  'data.originalNotStored': 'لم يتم الاحتفاظ بالملف الأصلي',
 
   'findings.title': 'النتائج',
   'findings.rule': 'القاعدة المستخدمة',

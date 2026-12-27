@@ -160,6 +160,9 @@ export const fr: Record<string, string> = {
   'data.changes': 'Ce que j’ai modifié',
   'data.preview': 'Aperçu',
   'data.originalReadOnly': 'Fichier d’origine, en lecture seule',
+  'data.download': 'Télécharger',
+  'data.downloadOriginal': 'Télécharger le fichier d’origine',
+  'data.originalNotStored': 'Le fichier d’origine n’a pas été conservé',
 
   'findings.title': 'Constats',
   'findings.rule': 'Règle utilisée',

@@ -291,6 +291,8 @@ interface FileRow {
   health: string
   uploaded_by: string | null
   uploaded_at: string
+  /** Where the original file is kept, or null if it was not. */
+  storage_path: string | null
 }
 
 interface RowRow {
@@ -437,7 +439,7 @@ export async function loadCaseWorkspace(caseId: string): Promise<CaseWorkspace |
         .order('created_at', { ascending: false }),
       supabase
         .from('data_files')
-        .select('id, name, kind, size_bytes, row_count, health, uploaded_by, uploaded_at')
+        .select('id, name, kind, size_bytes, row_count, health, uploaded_by, uploaded_at, storage_path')
         .eq('case_id', caseId)
         .order('uploaded_at', { ascending: false }),
       supabase
@@ -599,6 +601,7 @@ export async function loadCaseWorkspace(caseId: string): Promise<CaseWorkspace |
     uploadedBy: f.uploaded_by ?? '',
     uploadedAt: f.uploaded_at,
     readOnly: true,
+    storagePath: f.storage_path ?? null,
     health: healthFor(f, rows, changes),
   }))
 
@@ -737,7 +740,84 @@ function fileErrorMessage(message: string | undefined): string {
   if (m.includes('file type')) return 'That file type is not supported.'
   if (m.includes('give the file a name')) return 'Give the file a name.'
   if (m.includes('could not be read')) return 'That file could not be read.'
+  if (m.includes('does not belong to this case')) return 'That file does not belong to this case.'
   return 'That file could not be saved. Please try again.'
+}
+
+// ---------------------------------------------------------------- the original
+//
+// The rows read out of a spreadsheet are not the spreadsheet. Keeping the
+// original means a person can download the file they were actually sent, months
+// later, after refreshing the page and signing back in.
+
+const CASE_FILES_BUCKET = 'case-files'
+
+/** Turns a storage refusal into a plain sentence. */
+function storageErrorMessage(message: string | undefined): string {
+  const m = (message ?? '').toLowerCase()
+  if (m.includes('row-level security') || m.includes('policy') || m.includes('unauthorized'))
+    return 'You do not have permission to add files to this case.'
+  if (m.includes('exceeded') || m.includes('size limit') || m.includes('too large'))
+    return 'That file is too large to store.'
+  if (m.includes('already exists')) return 'That file is already stored.'
+  if (m.includes('not found')) return 'That file is no longer available.'
+  return 'That file could not be stored. Please try again.'
+}
+
+/**
+ * Where a file lives: the case first, then a name that cannot clash.
+ *
+ * The first folder is what decides who may read it, so the case has to come
+ * first. The name is a fresh id rather than the file's own name, so two people
+ * can upload a file called "work done.xlsx" without one overwriting the other.
+ */
+export function caseFilePath(caseId: string, objectId: string): string {
+  return `${caseId}/${objectId}`
+}
+
+/**
+ * Stores the original bytes of an uploaded file.
+ *
+ * This happens before the rows are saved, so if the file cannot be stored
+ * nothing is saved at all: a file record that points at bytes that were never
+ * written would be worse than no record.
+ */
+export async function uploadRemoteFileObject(
+  caseId: string,
+  objectId: string,
+  file: File
+): Promise<{ ok: boolean; error?: string }> {
+  if (!supabase) return { ok: false, error: 'No database is connected.' }
+  const { error } = await supabase.storage.from(CASE_FILES_BUCKET).upload(
+    caseFilePath(caseId, objectId),
+    file,
+    {
+      contentType: file.type || 'application/octet-stream',
+      // A fresh name every time, so a retry cannot silently overwrite.
+      upsert: false,
+    }
+  )
+  if (error) return { ok: false, error: storageErrorMessage(error.message) }
+  return { ok: true }
+}
+
+/**
+ * A short-lived link to download one original file.
+ *
+ * The bucket is private, so the link only works for five minutes and only for
+ * someone the case already lets in. Nothing is published to the internet.
+ */
+export async function createRemoteFileDownloadUrl(
+  storagePath: string
+): Promise<{ ok: boolean; url?: string; error?: string }> {
+  if (!supabase) return { ok: false, error: 'No database is connected.' }
+  const { data, error } = await supabase.storage
+    .from(CASE_FILES_BUCKET)
+    .createSignedUrl(storagePath, 300)
+  if (error || !data?.signedUrl) {
+    return { ok: false, error: storageErrorMessage(error?.message) }
+  }
+  return { ok: true, url: data.signedUrl }
 }
 
 /**
@@ -745,7 +825,10 @@ function fileErrorMessage(message: string | undefined): string {
  *
  * Each row carries both the values as they arrived and the values after
  * cleaning, so a figure can still be traced back to the spreadsheet. The
- * browser never sends a company id: the database works it out from the case.
+ * browser never sends a company id: the database works it out.
+ *
+ * `storagePath` is where the original bytes were put. It is optional so a file
+ * that could not be stored is still recorded, with its rows, rather than lost.
  */
 export async function saveRemoteFile(input: {
   caseId: string
@@ -753,6 +836,7 @@ export async function saveRemoteFile(input: {
   kind: 'csv' | 'excel'
   sizeBytes: number
   health: string
+  storagePath?: string | null
   rows: Array<{ rowNumber: number; raw: Record<string, string>; values: Record<string, string> }>
   changes: Array<{ kind: string; detail: string }>
 }): Promise<{ ok: boolean; error?: string }> {
@@ -769,6 +853,7 @@ export async function saveRemoteFile(input: {
       values_parsed: r.values,
     })),
     p_changes: input.changes.map((c) => ({ kind: c.kind, detail: c.detail })),
+    p_storage_path: input.storagePath ?? null,
   })
   if (error) return { ok: false, error: fileErrorMessage(error.message) }
   return { ok: true }

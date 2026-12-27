@@ -156,6 +156,9 @@ export const es: Record<string, string> = {
   'data.changes': 'Lo que cambié',
   'data.preview': 'Vista previa',
   'data.originalReadOnly': 'Archivo original, solo lectura',
+  'data.download': 'Descargar',
+  'data.downloadOriginal': 'Descargar el archivo original',
+  'data.originalNotStored': 'El archivo original no se guardó',
 
   'findings.title': 'Hallazgos',
   'findings.rule': 'Regla usada',
