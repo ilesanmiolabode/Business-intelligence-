@@ -17,6 +17,10 @@ export type ParseError =
   | 'bad-type'
   | 'empty'
   | 'unreadable'
+  // Added for connectors, which read from somewhere other than a local file.
+  | 'network'
+  | 'blocked'
+  | 'bad-url'
 
 export interface ParseResult {
   ok: true
@@ -36,9 +40,14 @@ export function fileKind(name: string): 'csv' | 'excel' | null {
   return null
 }
 
-/** Read a CSV file with PapaParse. */
-export async function parseCsvFile(file: File): Promise<ParseResult | ParseFailure> {
-  const text = await file.text()
+/**
+ * Read CSV text with PapaParse.
+ *
+ * Kept separate from parseCsvFile so anything that already has the text - a
+ * pasted table, a fetched URL - can use the same parser and get the same
+ * answers as a file upload.
+ */
+export function parseCsvText(text: string): ParseResult | ParseFailure {
   const parsed = Papa.parse<Record<string, string>>(text, {
     header: true,
     skipEmptyLines: 'greedy',
@@ -50,6 +59,11 @@ export async function parseCsvFile(file: File): Promise<ParseResult | ParseFailu
   if (rows.length === 0) return { ok: false, error: 'empty' }
   const headers = Object.keys(rows[0])
   return { ok: true, headers, rows, kind: 'csv' }
+}
+
+/** Read a CSV file with PapaParse. */
+export async function parseCsvFile(file: File): Promise<ParseResult | ParseFailure> {
+  return parseCsvText(await file.text())
 }
 
 /** Read an Excel file with SheetJS. */

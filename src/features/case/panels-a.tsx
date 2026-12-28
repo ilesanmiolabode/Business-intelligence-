@@ -27,7 +27,13 @@ import {
   findingsForTeam,
   totalIdentified,
 } from '@/domain/findings'
-import { cleanRows, parseUploadedFile } from '@/domain/cleaning'
+import {
+  cleanRows,
+  parseUploadedFile,
+  type ParseError,
+  type ParseResult,
+} from '@/domain/cleaning'
+import { connectors, fetchFromConnector, type ConnectorId } from '@/domain/connectors'
 import { runScenario } from '@/domain/whatif'
 import { SAMPLE_SPREADSHEET_CSV } from '@/domain/sample-data'
 import { Button } from '@/components/ui/button'
@@ -37,6 +43,7 @@ import { Label } from '@/components/ui/label'
 import { Badge } from '@/components/ui/badge'
 import { Progress } from '@/components/ui/progress'
 import { Separator } from '@/components/ui/separator'
+import { Textarea } from '@/components/ui/textarea'
 import { Amounts, AmountsInline } from '@/components/decision/amounts'
 import { BarChart, FigurePair } from '@/components/decision/chart'
 import { EmptyState, ErrorState } from '@/components/decision/states'
@@ -205,6 +212,9 @@ export function DataPanel({ businessCase }: { businessCase: BusinessCase }) {
   const inputRef = useRef<HTMLInputElement>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [source, setSource] = useState<ConnectorId>('file')
+  const [url, setUrl] = useState('')
+  const [paste, setPaste] = useState('')
 
   /**
    * Hands the person the file they originally uploaded.
@@ -228,69 +238,129 @@ export function DataPanel({ businessCase }: { businessCase: BusinessCase }) {
     link.remove()
   }
 
+  /** A readable name for something that arrived from a link. */
+  const nameFromUrl = (address: string): string => {
+    try {
+      const parsed = new URL(address)
+      const last = parsed.pathname.split('/').filter(Boolean).pop()
+      return last ?? parsed.hostname
+    } catch {
+      return t('data.source.sheetName')
+    }
+  }
+
+  /**
+   * Turns a parse failure into a sentence.
+   *
+   * Connectors fail in ways a file upload cannot - a link that blocks other
+   * sites, a sheet that was never published - and saying which is which is the
+   * difference between a person retrying and a person giving up.
+   */
+  const parseErrorMessage = (error: ParseError): string => {
+    switch (error) {
+      case 'too-large':
+        return t('data.error.tooLarge')
+      case 'bad-type':
+        return t('data.error.badType')
+      case 'empty':
+        return t('data.error.empty')
+      case 'blocked':
+        return t('data.error.blocked')
+      case 'bad-url':
+        return t('data.error.badUrl')
+      case 'network':
+        return t('data.error.network')
+      default:
+        return t('data.error.parse')
+    }
+  }
+
+  /**
+   * Saves rows that have already been read, wherever they came from.
+   *
+   * The source only decides how the rows were read. Once they are read, a
+   * pasted table and an uploaded spreadsheet are the same thing, and go through
+   * the same cleaning, the same storage and the same record.
+   */
+  const saveParsed = async (
+    parsed: ParseResult,
+    meta: { name: string; sizeBytes: number; original?: File }
+  ) => {
+    const fileId = `file-${Date.now()}`
+    const cleaned = cleanRows(parsed, {
+      caseId: businessCase.id,
+      fileId,
+      appliedBy: person ?? 'someone',
+      appliedAt: new Date().toISOString(),
+    })
+
+    // Keep the original before recording the rows. If the bytes cannot be
+    // stored, nothing is saved: a file record pointing at bytes that were never
+    // written would be worse than no record at all. A pasted table has no
+    // original to keep, which is fine - the rows are the record.
+    let storagePath: string | null = null
+    if (!sampleMode && meta.original) {
+      const objectId = crypto.randomUUID()
+      const stored = await uploadRemoteFileObject(businessCase.id, objectId, meta.original)
+      if (!stored.ok) {
+        setError(stored.error ?? t('common.error'))
+        return
+      }
+      storagePath = caseFilePath(businessCase.id, objectId)
+    }
+
+    const result = await addFile(businessCase.id, {
+      fileId,
+      name: meta.name,
+      kind: parsed.kind,
+      sizeBytes: meta.sizeBytes,
+      rowCount: parsed.rows.length,
+      rows: cleaned.rows,
+      rawRows: parsed.rows,
+      changes: cleaned.changes,
+      health: cleaned.health,
+      storagePath,
+    })
+    if (!result.ok) setError(result.error ?? t('common.error'))
+  }
+
   const ingest = async (file: File) => {
     setError(null)
     setBusy(true)
     try {
       const parsed = await parseUploadedFile(file)
       if (!parsed.ok) {
-        setError(
-          parsed.error === 'too-large'
-            ? t('data.error.tooLarge')
-            : parsed.error === 'bad-type'
-              ? t('data.error.badType')
-              : parsed.error === 'empty'
-                ? t('data.error.empty')
-                : t('data.error.parse')
-        )
-        setBusy(false)
+        setError(parseErrorMessage(parsed.error))
         return
       }
-      const fileId = `file-${Date.now()}`
-      const cleaned = cleanRows(parsed, {
-        caseId: businessCase.id,
-        fileId,
-        appliedBy: person ?? 'someone',
-        appliedAt: new Date().toISOString(),
-      })
-
-      // Keep the original before recording the rows. If the bytes cannot be
-      // stored, nothing is saved: a file record pointing at bytes that were
-      // never written would be worse than no record at all.
-      let storagePath: string | null = null
-      if (!sampleMode) {
-        const objectId = crypto.randomUUID()
-        const stored = await uploadRemoteFileObject(businessCase.id, objectId, file)
-        if (!stored.ok) {
-          setError(stored.error ?? t('common.error'))
-          setBusy(false)
-          return
-        }
-        storagePath = caseFilePath(businessCase.id, objectId)
-      }
-
-      const result = await addFile(businessCase.id, {
-        fileId,
-        name: file.name,
-        kind: parsed.kind,
-        sizeBytes: file.size,
-        rowCount: parsed.rows.length,
-        rows: cleaned.rows,
-        // The values as they arrived, kept so a cleaned figure can be traced
-        // back to the spreadsheet it came from.
-        rawRows: parsed.rows,
-        changes: cleaned.changes,
-        health: cleaned.health,
-        storagePath,
-      })
-      if (!result.ok) {
-        setError(result.error ?? t('common.error'))
-        setBusy(false)
-        return
-      }
-      setBusy(false)
+      await saveParsed(parsed, { name: file.name, sizeBytes: file.size, original: file })
     } catch {
       setError(t('data.error.parse'))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  /** Reads from whichever source the person chose. */
+  const connect = async (source: ConnectorId) => {
+    setError(null)
+    setBusy(true)
+    try {
+      const parsed = await fetchFromConnector(source, { url, text: paste })
+      if (!parsed.ok) {
+        setError(parseErrorMessage(parsed.error))
+        return
+      }
+      const name =
+        source === 'sheets'
+          ? t('data.source.sheetName')
+          : source === 'paste'
+            ? t('data.source.pasteName')
+            : nameFromUrl(url)
+      await saveParsed(parsed, { name, sizeBytes: 0 })
+    } catch {
+      setError(t('data.error.parse'))
+    } finally {
       setBusy(false)
     }
   }
@@ -314,33 +384,89 @@ export function DataPanel({ businessCase }: { businessCase: BusinessCase }) {
           <CardDescription>{t('data.upload.help')}</CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
-          <div className="flex flex-wrap gap-3">
-            <input
-              ref={inputRef}
-              type="file"
-              accept=".csv,.xlsx,.xls,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-              className="sr-only"
-              onChange={(e) => {
-                const file = e.target.files?.[0]
-                if (file) void ingest(file)
-                e.target.value = ''
-              }}
-            />
-            <Button onClick={() => inputRef.current?.click()} disabled={busy}>
-              <Upload aria-hidden="true" />
-              {busy ? t('data.uploading') : t('data.upload')}
-            </Button>
-            <Button variant="outline" onClick={loadSample} disabled={busy}>
-              <FlaskConical aria-hidden="true" />
-              {t('welcome.seeSample')} (CSV)
-            </Button>
-            {rows.length > 0 ? (
-              <Button variant="secondary" onClick={() => runChecks(businessCase.id)}>
-                <Play aria-hidden="true" />
-                {t('findings.title')}
-              </Button>
-            ) : null}
+          <div className="space-y-2">
+            <Label>{t('data.source.where')}</Label>
+            <div className="flex flex-wrap gap-2">
+              {connectors.map((c) => (
+                <Button
+                  key={c.id}
+                  type="button"
+                  variant={source === c.id ? 'secondary' : 'outline'}
+                  size="sm"
+                  title={c.describes}
+                  aria-pressed={source === c.id}
+                  onClick={() => {
+                    setSource(c.id)
+                    setError(null)
+                  }}
+                >
+                  {c.label}
+                </Button>
+              ))}
+            </div>
           </div>
+
+          {source === 'file' ? (
+            <>
+              <input
+                ref={inputRef}
+                type="file"
+                accept=".csv,.xlsx,.xls,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                className="sr-only"
+                onChange={(e) => {
+                  const file = e.target.files?.[0]
+                  if (file) void ingest(file)
+                  e.target.value = ''
+                }}
+              />
+              <div className="flex flex-wrap gap-3">
+                <Button onClick={() => inputRef.current?.click()} disabled={busy}>
+                  <Upload aria-hidden="true" />
+                  {busy ? t('data.uploading') : t('data.upload')}
+                </Button>
+                <Button variant="outline" onClick={loadSample} disabled={busy}>
+                  <FlaskConical aria-hidden="true" />
+                  {t('welcome.seeSample')} (CSV)
+                </Button>
+              </div>
+            </>
+          ) : source === 'paste' ? (
+            <div className="space-y-2">
+              <Label htmlFor="paste-source">{t('data.source.pasteLabel')}</Label>
+              <Textarea
+                id="paste-source"
+                rows={4}
+                value={paste}
+                onChange={(e) => setPaste(e.target.value)}
+                placeholder={'customer,amount\nAcme,100'}
+              />
+              <Button onClick={() => void connect('paste')} disabled={busy || !paste.trim()}>
+                {busy ? t('data.uploading') : t('data.source.connect')}
+              </Button>
+            </div>
+          ) : (
+            <div className="space-y-2">
+              <Label htmlFor="url-source">{t('data.source.urlLabel')}</Label>
+              <Input
+                id="url-source"
+                type="url"
+                value={url}
+                onChange={(e) => setUrl(e.target.value)}
+                placeholder="https://docs.google.com/spreadsheets/d/…"
+              />
+              <p className="text-xs text-muted-foreground">{t('data.source.urlHint')}</p>
+              <Button onClick={() => void connect(source)} disabled={busy || !url.trim()}>
+                {busy ? t('data.uploading') : t('data.source.connect')}
+              </Button>
+            </div>
+          )}
+
+          {rows.length > 0 ? (
+            <Button variant="secondary" onClick={() => runChecks(businessCase.id)}>
+              <Play aria-hidden="true" />
+              {t('findings.title')}
+            </Button>
+          ) : null}
           {error ? <ErrorState body={error} onRetry={() => setError(null)} /> : null}
         </CardContent>
       </Card>
