@@ -3,6 +3,15 @@
   to = "/index.html"
   status = 200
 
+# connect-src allows any https origin. That is a deliberate weakening, and it is
+# forced by the connector feature: reading a published Google Sheet or a JSON
+# feed means fetching an address the person supplied, which cannot be known at
+# build time. A strict allow-list would silently block every connector.
+#
+# The stronger answer is to fetch through a server-side proxy, so the browser
+# never talks to an arbitrary host and the policy can go back to an exact
+# allow-list. That is a separate piece of work, recorded in TODO.md.
+#
 # The same security headers as vercel.json.
 #
 # Two deployment targets are configured in this repository, which is itself a
@@ -12,7 +21,7 @@
 [[headers]]
   for = "/*"
   [headers.values]
-    Content-Security-Policy = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' https://xjcdbakydaywtgdteptc.supabase.co wss://xjcdbakydaywtgdteptc.supabase.co; frame-ancestors 'none'; object-src 'none'; base-uri 'self'; form-action 'self'; upgrade-insecure-requests"
+    Content-Security-Policy = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' https: wss://xjcdbakydaywtgdteptc.supabase.co; frame-ancestors 'none'; object-src 'none'; base-uri 'self'; form-action 'self'; upgrade-insecure-requests"
     Strict-Transport-Security = "max-age=63072000; includeSubDomains; preload"
     X-Content-Type-Options = "nosniff"
     X-Frame-Options = "DENY"

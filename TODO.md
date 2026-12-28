@@ -378,6 +378,12 @@ to see.
       the type or drop it.
 - [ ] **Security review of the upload path** — size limits, type sniffing, and
       the row-count ceiling before parsing
+- [ ] **Fetch connectors through a server-side proxy.** The CSP currently allows
+      `connect-src https:` because connectors read addresses the person supplies,
+      which cannot be allow-listed at build time. That is a real weakening: a
+      successful script injection could exfiltrate to any HTTPS host. Proxying
+      the fetch through an Edge Function restores an exact allow-list. Recorded
+      here rather than hidden, because it was a deliberate trade.
 - [ ] **Third-party penetration test** before the first enterprise contract
 - [ ] **Vulnerability disclosure policy** and a security contact address
 
