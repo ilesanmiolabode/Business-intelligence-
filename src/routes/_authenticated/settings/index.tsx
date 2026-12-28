@@ -14,6 +14,7 @@ import { Label } from '@/components/ui/label'
 import { Switch } from '@/components/ui/switch'
 import { Badge } from '@/components/ui/badge'
 import { DatabaseHealthCard } from '@/components/decision/database-health'
+import { ServicesHealthCard } from '@/components/decision/services-health'
 
 /** Settings: profile, notifications, devices, privacy, appearance, language, security. */
 export const Route = createFileRoute('/_authenticated/settings/')({
@@ -269,6 +270,8 @@ function SettingsPage() {
             </Card>
           </TabsContent>
         </Tabs>
+
+        <ServicesHealthCard />
 
         <DatabaseHealthCard />
       </div>

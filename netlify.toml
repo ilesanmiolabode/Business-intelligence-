@@ -2,3 +2,23 @@
   from = "/*"
   to = "/index.html"
   status = 200
+
+# The same security headers as vercel.json.
+#
+# Two deployment targets are configured in this repository, which is itself a
+# decision waiting to be made (see TODO.md, Decisions needed #3). Until one is
+# chosen and the other removed, both must ship the same headers — otherwise
+# whichever one is used by accident is the less protected one.
+[[headers]]
+  for = "/*"
+  [headers.values]
+    Content-Security-Policy = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' https://xjcdbakydaywtgdteptc.supabase.co wss://xjcdbakydaywtgdteptc.supabase.co; frame-ancestors 'none'; object-src 'none'; base-uri 'self'; form-action 'self'; upgrade-insecure-requests"
+    Strict-Transport-Security = "max-age=63072000; includeSubDomains; preload"
+    X-Content-Type-Options = "nosniff"
+    X-Frame-Options = "DENY"
+    Referrer-Policy = "strict-origin-when-cross-origin"
+    Permissions-Policy = "camera=(), microphone=(), geolocation=(), payment=(), usb=()"
+    Cross-Origin-Opener-Policy = "same-origin"
+    Cross-Origin-Resource-Policy = "same-origin"
+    X-DNS-Prefetch-Control = "off"
+    X-Permitted-Cross-Domain-Policies = "none"
