@@ -215,6 +215,12 @@ violations.
 vulnerabilities (prototype pollution, ReDoS) and is no longer distributed through
 npm by its maintainer.
 
+**Current audit state (2026-12-28):** `pnpm audit --prod` reports **2 high**
+findings, both from `xlsx`. Every other advisory in the tree has been fixed —
+`zod` 4.3.6 → 4.6.7, `axios` 1.20.0 → 1.23.0, `vite` 8.1.6 → 8.4.6, and
+`es-toolkit` pinned to `>=1.53.1` by a pnpm override. `xlsx` cannot be fixed by
+bumping: both advisories list no patched version on npm. See §5.6.
+
 - [ ] Replace with a maintained reader (`exceljs`, or the official SheetJS
       distribution) — see [§4](#4-open-source-options-required)
 - [ ] Re-run the upload and cleaning tests
@@ -448,6 +454,112 @@ to see.
 - [ ] **Audit trail that answers "what happened"** — this needs the case-activity
       table and the auth audit log re-enabled
 - [ ] **Runbook for a compromised admin account**
+
+### 5.6 Adversarial review — 2026-12-28
+
+A hands-on attack against the live project (`xjcdbakydaywtgdteptc`), not a code
+reading. Every check ran as a real signed-in person by setting the role and the
+JWT subject the way Supabase Auth does, so row level security and the security
+definer functions were exercised exactly as the browser exercises them.
+
+**What held.** The database is genuinely well built. RLS is enabled on all 28
+tables. All 25 functions are `security definer` with `search_path = public,
+pg_temp`, so none can be tricked into reading another schema. Company isolation
+is enforced twice — in every policy, and again inside `can_read_case` and
+`can_edit_case` — which is why the cross-company hole fixed in `0017` could not
+come back through the functions. Every attack below was refused.
+
+| # | Finding | Severity | Status |
+| --- | --- | --- | --- |
+| 1 | `profile_self_update` had no `WITH CHECK` | High (latent) | Fixed — `0023` |
+| 2 | `anon` held `TRUNCATE` on every table | High (latent) | Fixed — `0023` |
+| 3 | Every function executable by `anon`, via `PUBLIC` | Medium | Fixed — `0023`, `0024` |
+| 4 | `case-files` bucket had no size limit | Medium | Fixed — `0023` |
+| 5 | `zod` memory exhaustion on oversized collections | High | Fixed — `4.6.7` |
+| 6 | `axios` prototype-pollution and redirect bypass | High / Moderate | Fixed — `1.23.0` |
+| 7 | `vite` dev-server remote code execution | Critical (dev only) | Fixed — `8.4.6` |
+| 8 | `es-toolkit` code injection, via `recharts` | High | Fixed — pnpm override |
+| 9 | `xlsx` prototype pollution and ReDoS | High | **Open** — no npm fix |
+| 10 | Sign-up reveals whether an email address exists | Low | **Open** |
+| 11 | No email on password, email or MFA change | Medium | **Open** |
+| 12 | 6-character minimum, no breached-password check, no captcha | Medium | **Open** — §3.2 |
+| 13 | `db_max_pool_size: 10` | Medium | **Open** — §3.8 |
+
+**Finding 1 is the one worth understanding.** The policy was
+`for update using (id = auth.uid())` with no `WITH CHECK`. PostgreSQL falls back
+to the `USING` expression for the new row, and `id = auth.uid()` says nothing
+about `company_id` — so on paper a person could move their own profile into any
+company. `current_company_id()` would then answer with that company, handing
+them its `profiles`, `user_roles` and `business_units`.
+
+It did not work, and working out why took most of the review. The update was
+refused as a row-level-security violation. Adding a `WITH CHECK (true)` policy
+did not help. Widening `companies` RLS did not help. What finally explained it:
+dropping `profile_read` made the same update succeed. PostgreSQL was applying
+the **SELECT** policy's `USING` (`company_id = current_company_id()`) to the new
+row. The tenant boundary was being held by an interaction between two policies,
+not by a rule that said what it meant. Anyone loosening `profile_read` for a
+legitimate reason — a cross-company reporting view, say — would have silently
+opened cross-tenant writes, with nothing in `profile_self_update` to stop it.
+
+`0023` states it explicitly:
+`with check (id = auth.uid() and company_id = current_company_id())`. A person
+may edit their own name and email. They may not change which company they belong
+to; that happens through `accept_invitation` or an admin. The same explicit
+`WITH CHECK` was added to the other three `UPDATE` policies that lacked one
+(`cases`, `companies`, `notifications`), each of which was covered only by the
+same accident.
+
+**Finding 2.** PostgreSQL applies RLS to `SELECT`, `INSERT`, `UPDATE` and
+`DELETE`. It does **not** apply it to `TRUNCATE`, which checks only the table
+privilege. Supabase grants every table in `public` to `anon` by default, and
+`anon` is the role holding the publishable key that ships in the browser bundle.
+
+Proven on a scratch table carrying a policy of `using (false)`: `anon` read
+**0 rows**, then truncated the table successfully. One statement would have
+emptied every table in the database.
+
+PostgREST does not expose `TRUNCATE`, so this was not reachable through the
+public API — it is not an open door today. It is the wrong thing to be holding:
+any SQL injection, any future direct-connection path, any mistake in a new
+function, and the whole database goes with one statement. `0023` revokes
+`TRUNCATE`, `REFERENCES` and `TRIGGER` from `anon` and `authenticated`, and sets
+the same as the default for new tables.
+
+**Finding 3.** `0023` revoked `EXECUTE` from `anon`. The grant disappeared from
+the function ACL and `anon` could still execute every function, because
+PostgreSQL grants `EXECUTE` to the `public` pseudo-role by default and every
+role is implicitly a member of it. `0024` revokes the `PUBLIC` grant.
+`authenticated` and `service_role` keep their explicit grants; `anon` now has
+nothing.
+
+**Finding 4.** The only thing stopping a multi-gigabyte upload was
+`MAX_FILE_BYTES` in `src/domain/cleaning.ts` — a check in the browser that any
+crafted request can skip. The bucket now enforces 10 MB server-side.
+
+**Verification.** After `0023` and `0024`, a fresh signed-in user was checked
+end to end: reading its own company's data still works, renaming itself still
+works, creating a case still works, and moving its own `company_id` to another
+company is refused. No regressions.
+
+**Data handling.** No real customer data was touched. The only real row in the
+project is one user in `ITECH GROUPS NIGERIA`. Every fixture used
+`sec-probe.test` addresses and was removed; the audit triggers were re-enabled
+and the final state was verified identical to the start (1 user, 1 profile,
+7 companies, 0 cases, both audit triggers enabled, no scratch tables).
+
+**Still open, in priority order:**
+
+- [ ] `xlsx` — see §3.5. Two high advisories with **no npm fix**; the maintainer
+      no longer publishes to npm. Replace the reader.
+- [ ] Sign-up tells an attacker whether an email is registered
+      (`friendly()` in `src/lib/auth.ts` maps "already registered" to a distinct
+      message). Return one message for both outcomes.
+- [ ] Every `mailer_notifications_*_enabled` flag is `false`. A person whose
+      password, email or MFA factor is changed gets **no alert**. Turn these on
+      once mail transport exists (§3.1).
+- [ ] Auth hardening — §3.2.
+- [ ] `db_max_pool_size: 10` — §3.8.
 
 ---
 
