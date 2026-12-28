@@ -105,12 +105,50 @@ government agencies, and the professional-services firms they hire.
 invite and reset email silently fails. A new user cannot finish signing up, and
 a locked-out user cannot get back in.
 
-- [ ] Choose a transactional email provider (see [§4](#4-open-source-options-required))
-- [ ] Configure SMTP host, port, user, password, sender name and admin email
-- [ ] Point `site_url` at production (currently `http://localhost:3000`)
-- [ ] Populate `uri_allow_list` with the production and preview origins
+**The runbook already exists.** `supabase/email-templates/README.md` has the
+exact Resend SMTP values, the DKIM/DMARC records to add, and the procedure for
+the security-alert templates. `supabase/email-templates/` also contains the
+built HTML and text templates, ready to install. Do not restate them here — read
+that file, or the two will drift.
+
+Status of each step:
+
+- [x] `site_url` pointed at production — done 2026-12-28, now
+      `https://business-intelligence-umber-seven.vercel.app`
+- [x] `uri_allow_list` populated with the production, project and branch aliases,
+      plus `https://business-intelligence-*.vercel.app/**` for previews and
+      `http://localhost:3000/**` for local development. Deliberately *not*
+      `*.vercel.app/**`, which would let any Vercel deployment receive an auth
+      redirect.
+- [ ] **Verify a sending domain in Resend**, and add the DKIM and DMARC records
+      from `supabase/email-templates/README.md`. `onboarding@resend.dev` is
+      Resend's shared sender and will only deliver to the account owner's own
+      address, so real customers receive nothing until a domain is verified.
+      This is the step most likely to be skipped, and it looks like success until
+      the first outside address is tried.
+- [ ] **Point Supabase Auth SMTP at Resend** — dashboard step, not exposed by the
+      management API. Values are in the runbook.
+- [ ] **Install the custom templates.** They are built in the repo but Supabase
+      still has the stock ones: `mailer_subjects_custom_contents` is `false` for
+      every type. Until they are pasted into Authentication → Email Templates the
+      mail goes out in Supabase's branding.
+- [ ] **Send Email hook** for the security alerts (new device, password changed,
+      second step on/off). Supabase Auth does not send these; the runbook
+      describes the Edge Function that does.
 - [ ] Send a real confirmation email to a real inbox and complete sign-up
 - [ ] Send a real password-reset email and complete a reset
+
+**Credential handling:** the Resend API key must live only in the Supabase
+dashboard SMTP password field. Never in `.env.example`, never committed, and
+never in a `VITE_*` variable — those are inlined into the browser bundle at
+build time and are public. A key pasted anywhere in plaintext (a chat, a ticket,
+a screenshot) should be treated as compromised and rotated.
+
+**Side effect to know about:** the Supabase auth config update API resets any
+field it is not sent to `null`. Applying the `site_url` fix also cleared
+`security_captcha_provider`, `rate_limit_email_sent`,
+`sessions_inactivity_timeout` and `sms_provider`, all of which were at their
+defaults anyway. Re-check them when the auth hardening in 3.2 is done.
 
 **Acceptance test:** a brand-new address signs up on production, receives the
 email within 60 seconds, confirms, and lands signed in. A forgotten password is
