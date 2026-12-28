@@ -542,6 +542,13 @@ end to end: reading its own company's data still works, renaming itself still
 works, creating a case still works, and moving its own `company_id` to another
 company is refused. No regressions.
 
+**Deployment.** Live in production as of 2026-12-28 — deployment
+`dpl_AKwE2jxZ885CZstyuWzdzeQewBSE`, READY / PROMOTED, commit `a1eaa04`, alias
+`business-intelligence-umber-seven.vercel.app`. The database changes were applied
+directly to the project, so `0023` and `0024` were already live before this
+deploy; what the deploy ships is the dependency tree. `pnpm audit --prod` is at
+2 high findings, both `xlsx`.
+
 **Data handling.** No real customer data was touched. The only real row in the
 project is one user in `ITECH GROUPS NIGERIA`. Every fixture used
 `sec-probe.test` addresses and was removed; the audit triggers were re-enabled
