@@ -178,12 +178,9 @@ export function SignIn() {
           {!busy ? <ArrowRight aria-hidden="true" /> : null}
         </Button>
 
-        <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
+        <div className="flex flex-wrap items-center justify-end gap-2 text-sm">
           <Link to="/forgot-password" className="text-primary underline underline-offset-4">
             {t('auth.forgot')}
-          </Link>
-          <Link to="/otp" className="text-primary underline underline-offset-4">
-            {t('auth.secondStep')}
           </Link>
         </div>
       </form>

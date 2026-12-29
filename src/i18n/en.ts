@@ -144,6 +144,8 @@ export const en = {
   'auth.verify': 'Verify',
   'auth.verifying': 'Checking…',
   'auth.useAnother': 'Use another way',
+  'auth.secondStepUnavailable':
+    'The second step is not available yet, so a code typed here cannot sign you in. Sign in with your email and password.',
   'auth.error.invalidCredentials': 'That email and password do not match. Try again.',
   'auth.error.emailRequired': 'Enter your email address.',
   'auth.error.emailInvalid': 'That does not look like an email address.',
@@ -593,6 +595,17 @@ export const en = {
   'admin.audit.who': 'Who',
   'admin.audit.from': 'Where from',
   'admin.audit.when': 'When',
+
+  // What an audit row says. The database writes a machine action string
+  // (migration 0025); these are the sentences the trail shows for it.
+  'audit.company.created': 'Created the company',
+  'audit.invitation.accepted': 'Accepted an invitation',
+  'audit.action.approved': 'Approved the action',
+  'audit.action.rejected': 'Rejected the action',
+  'audit.action.received': 'Confirmed money received',
+  'audit.case.stageChanged': 'Changed the case stage',
+  'audit.case.exported': 'Exported the case report',
+  'audit.unknown': 'Recorded an event',
 
   // ---------------------------------------------------------------- portfolio
   'portfolio.title': 'Portfolio',

@@ -1,4 +1,5 @@
 import { useMemo } from 'react'
+import { toast } from 'sonner'
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
 import { useShallow } from 'zustand/react/shallow'
@@ -47,6 +48,7 @@ import {
   markRemoteReceived,
   proposeRemoteAction,
   createRemoteFileDownloadUrl,
+  recordExport,
   recordLedgerEntry as recordRemoteLedgerEntry,
   saveRemoteFile,
   setRemoteCaseStage,
@@ -566,6 +568,11 @@ export const useSessionStore = create<SessionState>()(
       },
 
       signOutIdle: () => {
+        // End the real session too, exactly as signOut does. Clearing only this
+        // local state would leave the Supabase session and refresh token valid,
+        // so the next page load would quietly sign the person straight back in
+        // and the idle timeout would protect nothing.
+        if (supabaseAuthEnabled) void signOutSupabase()
         set({
           signedIn: false,
           currentPersonId: null,
@@ -577,6 +584,18 @@ export const useSessionStore = create<SessionState>()(
 
       logExport: (caseId, kind) => {
         const name = get().cases.find((c) => c.id === caseId)?.name ?? caseId
+        // A real session records the export in the database too, so the audit
+        // trail is not only this browser's memory. Sample mode has no database
+        // to write to, and its own trail is the point of the demo.
+        if (!get().sampleMode) {
+          void recordExport(caseId, kind).then((recorded) => {
+            if (!recorded) {
+              toast.error(
+                'This export could not be recorded in the audit trail. Please try again.',
+              )
+            }
+          })
+        }
         set({
           audit: [
             auditEvent(

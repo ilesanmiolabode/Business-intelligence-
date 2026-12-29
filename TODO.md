@@ -555,10 +555,137 @@ project is one user in `ITECH GROUPS NIGERIA`. Every fixture used
 and the final state was verified identical to the start (1 user, 1 profile,
 7 companies, 0 cases, both audit triggers enabled, no scratch tables).
 
-**Still open, in priority order:**
+**Still open** — see the updated list at the end of §5.7, which supersedes the
+items recorded here.
 
-- [ ] `xlsx` — see §3.5. Two high advisories with **no npm fix**; the maintainer
-      no longer publishes to npm. Replace the reader.
+---
+
+### 5.7 Second adversarial pass — 2026-12-29
+
+The first pass attacked the database. This one asked a different question:
+**does the feature the UI claims to provide actually provide it?** Three of the
+four findings below were not attacks on the schema at all — they were features
+that did not exist while appearing to.
+
+#### 5.7.1 The audit trail was never implemented (High) — FIXED
+
+`audit_events` existed, had RLS, and `/admin/audit` rendered it. Across the
+whole life of the project it held **five rows, all `company.created`**. There
+was no INSERT policy, no function wrote a row, and `src/` contained **zero**
+writes to the table. The screen was reading `useSessionStore(s => s.audit)` —
+an in-browser demo array — and `e2e/session-security.spec.ts` passed by
+asserting against that same array, not the database.
+
+An audit trail that records nothing is worse than none, because it looks like
+one. The events that matter most here are exactly the ones that were missing:
+who authorised the spend, who confirmed the money arrived, who closed the case.
+
+**Fix — `0025_audit_trail_records_what_happened`.** `approve_action`,
+`mark_received` and `set_case_stage` now write an `audit_events` row **in the
+same transaction as the action**, so the action and its record commit or fail
+together and there is no path where one happens without the other. A new
+`record_export(p_case, p_kind)` gives the browser one audited entry point for
+taking a report out of the system; it derives the company from the case and
+refuses a case the caller cannot read.
+
+Actions recorded: `action.approved`, `action.rejected`, `action.received`,
+`case.stage_changed`, `case.exported`.
+
+**Read side wired.** `src/lib/data.ts` (`loadAuditTrail`), `src/domain/audit.ts`
+(action → sentence), and `/admin/audit` now read the real table for a signed-in
+person, falling back to the demo array only in sample mode. Actor names come
+from a second query because the foreign key points at `auth.users`, which
+PostgREST does not expose; a person who has since left shows as "Former member"
+rather than vanishing from the record.
+
+**Verified end to end.** A three-person money flow (proposer → approver →
+receiver), each step run as a different real `auth.uid()` against the live
+database, produced `action.approved` (approver, with reason), `action.received`
+(receiver, with evidence), `case.stage_changed` (draft→closed) and
+`case.exported` (kind `csv`) — each with the correct actor. All probe rows,
+users, the company and the scratch table were then removed and the database
+verified back to its prior state (1 user, 1 profile, 9 companies, 0 cases,
+both audit triggers enabled, no scratch tables).
+
+**Not verified:** the browser → database path for `record_export` was not
+exercised in a real browser, because this sandbox has no egress to the
+production host. The function itself is verified; the call from `logExport` is
+not.
+
+#### 5.7.2 `/otp` was a public authentication bypass (High) — FIXED
+
+`src/features/auth/otp/index.tsx` called `enterSampleMode('p-ada')` after a
+250 ms fake delay, with no server verification, and was linked directly from
+the sign-in page. Any visitor who reached `/otp` and typed **six arbitrary
+digits** became a signed-in administrator. The file's own comment admitted it
+was demo-only — but it was a demo wired into the authentication surface.
+
+**Fix.** The grant is gone. The page now says plainly that the second step is
+unavailable and sends the person to sign in; a code typed there cannot
+authenticate anyone. The "Second step" link was removed from the sign-in page,
+because it advertised an authentication step that does not exist.
+
+**Not done — and this needs a decision.** Server-side TOTP *is* enabled, but
+verifying a code against it is not wired anywhere in `src/`. Building real
+verification (`supabase.auth.mfa.challenge` / `.verify`) is a feature, not a
+security fix, and cannot be tested here without a real MFA-enrolled account.
+Until it exists, two-factor is switched on in the authentication service and
+unused by the app. See §3.3.
+
+#### 5.7.3 Real sessions had no idle timeout (Medium) — FIXED
+
+`useIdleSignOut` (`IDLE_MINUTES = 30`) is mounted on the authenticated layout,
+so it did run for real accounts. But `signOutIdle` only set `signedIn: false`
+in the browser store — it never called `supabase.auth.signOut()`. The Supabase
+session and refresh token stayed valid, so the next page load re-authenticated
+the person and the timeout protected nothing.
+
+**Fix.** `signOutIdle` now calls `signOutSupabase()` exactly as `signOut` does,
+guarded by `supabaseAuthEnabled`. The explicit sign-out path was already
+correct; only the idle path was missing the call.
+
+#### 5.7.4 `0025` silently regressed the `0024` function hardening — FIXED
+
+`0024` revoked EXECUTE from `public` so anon could not call application
+functions at all. `create or replace` preserves an existing ACL, but a **newly
+created** function gets PostgreSQL's default grant, which includes `public`.
+So `record_export` came back with `=X/postgres` on its ACL.
+
+Caught by reading the live ACL rather than assuming `0024` still held:
+
+```
+anon_before=true   auth_before=true    anon_approve_before=false
+anon_after=false   auth_after=true     auth_stage_after=true
+```
+
+`revoke execute ... from public` is now in `0025` itself, on all four
+functions, so the file is correct on its own and a fresh database lands in the
+same state. **Lesson recorded:** a migration that only creates objects cannot
+be assumed to preserve an earlier migration's privilege state — check the ACL
+after applying it.
+
+#### 5.7.5 `xlsx` — deliberately not swapped (decision needed)
+
+Two call sites only, both in `src/domain/cleaning.ts`. Not a quick swap, and not
+something to do unilaterally:
+
+- **There is no test coverage for the Excel path at all** — no
+  `src/domain/cleaning.test.ts`, and no `xlsx`/excel references anywhere in
+  `e2e/`. Replacing the reader with nothing testing it would trade a known
+  vulnerability for an unknown regression.
+- **`exceljs` cannot read legacy `.xls`**, which `fileKind()` still accepts.
+  Swapping the reader therefore drops a supported file type.
+
+So this stays open as a product decision, not a missed fix. It needs the
+supported file types confirmed, tests written against them, then the reader
+replaced. `pnpm audit --prod` will keep reporting 2 high findings on `xlsx`
+until then, because the maintainer no longer publishes to npm.
+
+**Updated open list:**
+
+- [ ] `xlsx` — see §3.5 and §5.7.5. Needs a product decision on `.xls` support
+      plus tests before the reader can be replaced.
+- [ ] Two-factor verification is not wired into the app — §5.7.2, §3.3.
 - [ ] Sign-up tells an attacker whether an email is registered
       (`friendly()` in `src/lib/auth.ts` maps "already registered" to a distinct
       message). Return one message for both outcomes.

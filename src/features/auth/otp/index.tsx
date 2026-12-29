@@ -1,8 +1,7 @@
 import { useState } from 'react'
-import { Link, useNavigate } from '@tanstack/react-router'
+import { Link } from '@tanstack/react-router'
 import { AlertTriangle, KeyRound } from 'lucide-react'
 import { useI18n } from '@/i18n'
-import { useSessionStore } from '@/stores/session-store'
 import { isTotpCode } from '@/domain/password'
 import { AuthLayout, FieldError } from '../auth-layout'
 import { Button } from '@/components/ui/button'
@@ -12,32 +11,33 @@ import { Label } from '@/components/ui/label'
 /**
  * The second step (TOTP).
  *
- * A six-digit code from an authenticator app, asked for after the password.
- * Codes are single-use and time-limited, so a typed code cannot be replayed.
+ * Two-factor is switched on in the authentication service, but checking a code
+ * against it is not wired into this app yet. A code typed here therefore cannot
+ * authenticate anyone, and this page must never hand out a session: it used to
+ * call `enterSampleMode`, which meant any visitor who reached this URL and typed
+ * six arbitrary digits became a signed-in administrator. That is a way around
+ * sign-in entirely, not a demo convenience, so the grant is gone.
+ *
+ * Until verification is built, the page says plainly that the second step is
+ * unavailable and sends the person to sign in.
  */
 export function Otp() {
   const { t } = useI18n()
-  const navigate = useNavigate()
-  const enterSampleMode = useSessionStore((s) => s.enterSampleMode)
 
   const [code, setCode] = useState('')
   const [error, setError] = useState<string | null>(null)
-  const [busy, setBusy] = useState(false)
+  const [unavailable, setUnavailable] = useState(false)
 
-  const onSubmit = async (e: React.FormEvent) => {
+  const onSubmit = (e: React.FormEvent) => {
     e.preventDefault()
     if (!isTotpCode(code)) {
       setError(t('auth.error.codeLength'))
       return
     }
     setError(null)
-    setBusy(true)
-    await new Promise((r) => setTimeout(r, 250))
-    setBusy(false)
-    // Demo mode: the second step is shown and checked, but no code is verified
-    // against a server. A real build verifies against the stored TOTP secret.
-    enterSampleMode('p-ada')
-    navigate({ to: '/home' })
+    // Deliberately does nothing else. There is no server check to call, and a
+    // session must not be granted on the strength of six digits typed here.
+    setUnavailable(true)
   }
 
   return (
@@ -53,6 +53,15 @@ export function Otp() {
       }
     >
       <form onSubmit={onSubmit} noValidate className="space-y-4">
+        {unavailable ? (
+          <p
+            role="alert"
+            className="flex items-start gap-2 rounded-lg border border-destructive/40 bg-destructive/5 p-3 text-sm font-medium text-destructive"
+          >
+            <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+            {t('auth.secondStepUnavailable')}
+          </p>
+        ) : null}
         {error ? (
           <p role="alert" className="flex items-center gap-2 rounded-lg border border-destructive/40 bg-destructive/5 p-3 text-sm font-medium text-destructive">
             <AlertTriangle className="size-4" aria-hidden="true" />
@@ -72,7 +81,10 @@ export function Otp() {
             value={code}
             aria-invalid={!!error}
             aria-describedby={error ? 'code-error' : 'code-help'}
-            onChange={(e) => setCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+            onChange={(e) => {
+              setCode(e.target.value.replace(/\D/g, '').slice(0, 6))
+              setUnavailable(false)
+            }}
             className="text-center text-2xl tracking-[0.5em]"
           />
           <FieldError id="code-error">{error}</FieldError>
@@ -81,8 +93,8 @@ export function Otp() {
             {t('settings.security.secondStepHelp')}
           </p>
         </div>
-        <Button type="submit" className="w-full" disabled={busy}>
-          {busy ? t('auth.verifying') : t('auth.verify')}
+        <Button type="submit" className="w-full">
+          {t('auth.verify')}
         </Button>
       </form>
     </AuthLayout>

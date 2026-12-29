@@ -1030,3 +1030,78 @@ function healthFor(file: FileRow, rows: DataRow[], changes: CleaningChange[]): D
     checkedAt: file.uploaded_at,
   }
 }
+
+// ---------------------------------------------------------------- audit trail
+
+/** One row of the company audit trail, ready to show. */
+export interface AuditTrailRow {
+  action: string
+  actorName: string
+  detail: Record<string, unknown>
+  at: string
+}
+
+/**
+ * The company audit trail.
+ *
+ * `audit_events` is written by the database, in the same transaction as the
+ * action it records (migration 0025), so this reads what actually happened
+ * rather than what the browser remembers. Row level security scopes it to the
+ * signed-in person's company, and only an admin may read it.
+ *
+ * Actor names come from a second query: the foreign key points at auth.users,
+ * which PostgREST does not expose, so the join has to be done here. A person
+ * who has since left shows as "Former member" rather than disappearing, because
+ * an audit row that loses its author is worse than one with a placeholder.
+ */
+export async function loadAuditTrail(): Promise<AuditTrailRow[]> {
+  if (!supabase) return []
+  const { data: events, error } = await supabase
+    .from('audit_events')
+    .select('action, detail, created_at, actor_id')
+    .order('created_at', { ascending: false })
+    .limit(200)
+  if (error || !events) return []
+
+  const ids = Array.from(
+    new Set(events.map((e) => e.actor_id).filter((v): v is string => Boolean(v))),
+  )
+  const names = new Map<string, string>()
+  if (ids.length > 0) {
+    const { data: people } = await supabase
+      .from('profiles')
+      .select('id, full_name')
+      .in('id', ids)
+    for (const p of people ?? []) names.set(p.id as string, p.full_name as string)
+  }
+
+  return events.map((e) => ({
+    action: e.action as string,
+    actorName: e.actor_id
+      ? (names.get(e.actor_id as string) ?? 'Former member')
+      : 'System',
+    detail: (e.detail ?? {}) as Record<string, unknown>,
+    at: e.created_at as string,
+  }))
+}
+
+/**
+ * Records that a case report was taken out of the system.
+ *
+ * The database writes the row, so an export cannot go unrecorded merely because
+ * the browser forgot. This is the one audited event that has to start in the
+ * browser, so it is best effort: a failed audit write is reported but does not
+ * stop the person exporting. The events the database writes itself — approvals,
+ * receipts, stage changes — cannot be skipped at all.
+ */
+export async function recordExport(
+  caseId: string,
+  kind: 'csv' | 'print',
+): Promise<boolean> {
+  if (!supabase) return false
+  const { error } = await supabase.rpc('record_export', {
+    p_case: caseId,
+    p_kind: kind,
+  })
+  return !error
+}
