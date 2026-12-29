@@ -695,6 +695,14 @@ until then, because the maintainer no longer publishes to npm.
 - [ ] Auth hardening — §3.2.
 - [ ] `db_max_pool_size: 10` — §3.8.
 
+**Deployment.** Promoted to production as
+`dpl_9h5WtDZfDBJDRBfmRatXJ4qNfDEW` — READY / PROMOTED, commit `41ca879`, alias
+`business-intelligence-umber-seven.vercel.app`, 24.5 s build. The database
+changes in `0025` were already applied directly, so they were live before this
+deploy; the deploy ships the browser-side fixes (the `/otp` grant removal, the
+idle sign-out, and the audit screen reading the real table). Previous production
+`dpl_AKwE2jxZ885CZstyuWzdzeQewBSE` (`a1eaa04`) remains the rollback candidate.
+
 ---
 
 ## 6. P1 — what an enterprise buyer will ask for
