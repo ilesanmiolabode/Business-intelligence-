@@ -797,6 +797,15 @@ enabled, no scratch tables).
 a trigger can write to before declaring the cleanup complete. Counting rows in
 the tables you *know* you touched is not enough.
 
+**Deployment.** Promoted to production as
+`dpl_FcLU9oUpR2t5fj7zgZz7dJQnjDAV` — READY / PROMOTED, commit `4851d18`, alias
+`business-intelligence-umber-seven.vercel.app`, 29.3 s build. The `0026`
+database changes were applied directly and were live before this deploy; the
+deploy ships the client-side error mapping for the three new refusals, so a
+person who is refused now sees why rather than a generic failure. Previous
+production `dpl_9h5WtDZfDBJDRBfmRatXJ4qNfDEW` (`41ca879`) remains the rollback
+candidate.
+
 ---
 
 ## 6. P1 — what an enterprise buyer will ask for
