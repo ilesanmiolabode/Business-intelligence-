@@ -647,6 +647,12 @@ function actionErrorMessage(message: string | undefined): string {
     return 'You approved this money, so someone else must confirm it arrived.'
   if (m.includes('only be marked received after approval'))
     return 'Money can only be marked received after it has been approved.'
+  if (m.includes('amount received must be greater than zero'))
+    return 'Enter the amount that actually arrived. It has to be more than zero.'
+  if (m.includes('cannot be more than the amount approved'))
+    return 'That is more than was approved. Enter the amount that arrived, up to the approved figure.'
+  if (m.includes('finding does not belong to this case'))
+    return 'That finding belongs to a different case. Choose one from this case.'
   if (m.includes('permission')) return 'You do not have permission to do that on this case.'
   // The database says "That action was not found." — matching "not been found"
   // would never fire, and a person would get the neutral fallback instead.

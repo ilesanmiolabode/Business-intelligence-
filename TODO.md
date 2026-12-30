@@ -705,6 +705,100 @@ idle sign-out, and the audit screen reading the real table). Previous production
 
 ---
 
+### 5.8 Third adversarial pass — the evidence chain
+
+The second pass fixed the audit trail. This one asked whether the things the
+audit trail *records* could be tampered with. They could — comprehensively, and
+by any case member.
+
+All three findings were reproduced against the live database before
+`0026_evidence_is_append_only` was written, then re-run afterwards.
+
+| # | Attack, as a case member with `edit` access | Before | After |
+|---|---|---|---|
+| A1 | Rewrite `data_rows.values_parsed` to a forged value | ALLOWED | REFUSED |
+| A2 | Reassign `data_files.uploaded_by` to frame a colleague | ALLOWED | REFUSED |
+| A3 | Rewrite `data_cleaning_log.made_by` | ALLOWED | REFUSED |
+| A4 | Delete the source file (cascades every row and change) | ALLOWED | REFUSED |
+| A5 | Record a receipt above the approved amount | ALLOWED | REFUSED |
+| A5b | Record a **negative** receipt | ALLOWED | REFUSED |
+| A6 | Link an action to a finding belonging to another case | ALLOWED | REFUSED |
+
+#### 5.8.1 The evidence could be rewritten or destroyed (High) — FIXED
+
+`file_write`, `rows_write`, `clean_write`, `finding_write` and `evidence_write`
+were `for all` policies gated only on `can_edit_case`. A case member could
+therefore UPDATE or DELETE the rows the case rests on.
+
+Reproduced: the member rewrote the parsed evidence, reassigned the uploader to
+frame a colleague, rewrote who had made a cleaning change, and then **deleted
+the source file — which cascaded away every row and every cleaning change.**
+None of it appeared in the audit trail, because there was nothing to record: the
+write itself was permitted.
+
+This is the record of what the data said and who handled it. If it can be
+edited afterwards, the audit trail built in `0025` is recording the history of a
+document anyone could rewrite.
+
+**Fix.** The five policies are now `for insert` only, and UPDATE, DELETE and
+TRUNCATE are revoked on those tables from `authenticated`. The application never
+updates or deletes them directly — the only direct table write in the whole
+client is a `case_members` insert; everything else goes through `SECURITY
+DEFINER` functions owned by `postgres`, which bypass RLS. So narrowing this
+costs the product nothing, and the legitimate paths were re-tested and still
+work: proposing, approving, receiving the approved amount, and undoing a
+cleaning change (which is a `SECURITY DEFINER` update) are all still ALLOWED.
+
+#### 5.8.2 Receipt amounts were unbounded (High) — FIXED
+
+`mark_received` inserted `p_amount` with no validation. Reproduced: a
+₦2,500,000 approval recorded a ₦1 receipt, and a ₦3,000,000 approval recorded a
+receipt of **−₦5,000,000**. A negative receipt offsets real spend, so this is
+not a rounding issue.
+
+The UI does let a person type the amount received, so partial receipts are
+intended and forcing equality with the approval would break them. The correct
+invariant is a bound, and that is what `0026` enforces: a receipt must be
+greater than zero, and the receipts for an action must not add up to more than
+was approved.
+
+#### 5.8.3 Actions could cite a finding from another case (Medium) — FIXED
+
+`propose_action` did not check that the finding it was handed belongs to the
+case. Reproduced: an action in one case was linked to a finding belonging to a
+different case. The finding link is what ties a spend to its evidence, so the
+chain looked intact while pointing at the wrong evidence. `0026` now verifies
+the finding's `case_id` and `company_id`.
+
+#### 5.8.4 Still open — `can_edit_case` conflates `edit` and `approve`
+
+`can_edit_case` returns true for either access level, so an `approve`-only
+member can edit data, propose actions and change stages, and an `edit`-only
+member can approve. The explicit `proposed_by = auth.uid()` check still prevents
+self-approval of the same action, so this is not the same class of hole as the
+three above — but it does mean the role names do not mean what they say.
+
+**This is a product decision, not a bug fix.** Splitting the two changes what
+each role can do, and the app's own case-creation code grants the owner
+`approve` while expecting them to edit. Needs a decision on what each role is
+for before anything is changed.
+
+#### 5.8.5 Operational note — a `profiles` insert silently creates a company
+
+While cleaning up, three unexpected companies appeared named
+`probe-editor's company` and so on. A trigger on `profiles` creates a company
+from the profile's name, so inserting a probe profile also created a company —
+and the first cleanup pass, which deleted only the company it had created
+explicitly, missed them. The database was verified back to baseline afterwards
+(9 companies, 7 audit rows, 1 user, 1 profile, 0 cases, both audit triggers
+enabled, no scratch tables).
+
+**Lesson recorded:** when probing with synthetic profiles, enumerate the tables
+a trigger can write to before declaring the cleanup complete. Counting rows in
+the tables you *know* you touched is not enough.
+
+---
+
 ## 6. P1 — what an enterprise buyer will ask for
 
 - [ ] **SSO** (SAML/OIDC) and **SCIM** provisioning
